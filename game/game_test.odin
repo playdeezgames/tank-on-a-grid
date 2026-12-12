@@ -3,8 +3,12 @@ package game
 
 import "core:testing"
 
+// A game on open grass, the tank in the middle: the tests of driving and aiming.
 playing :: proc() -> Game {
-	g := new_game()
+	g := new_game(1)
+	for i in 0 ..< MAP_CELLS {g.cells[i] = .Grass}
+	g.tank = {x = MID_X, z = MID_Z}
+	snap(&g)
 	press(&g, .Start)
 	_ = take_sounds(&g)
 	return g
@@ -15,12 +19,14 @@ MID_Z :: GRID_H / 2
 
 @(test)
 starts_in_the_middle_facing_north :: proc(t: ^testing.T) {
-	g := new_game()
+	g := new_game(7)
 	testing.expect_value(t, g.phase, Phase.Title)
-	testing.expect_value(t, g.tank, Tank{x = MID_X, z = MID_Z})
+	testing.expect(t, passable(at(&g, g.tank.x, g.tank.z)), "the tank starts on land")
+	testing.expect_value(t, g.tank.hull, 0)
+	z := g.tank.z
 	press(&g, .Forward) // any key on the title starts, without moving
 	testing.expect_value(t, g.phase, Phase.Play)
-	testing.expect_value(t, g.tank.z, MID_Z)
+	testing.expect_value(t, g.tank.z, z)
 	testing.expect_value(t, g.turn, 1)
 	testing.expect_value(t, g.mp, MP_PER_TURN)
 }
@@ -50,7 +56,7 @@ hull_turns_in_place_without_the_turret :: proc(t: ^testing.T) {
 
 @(test)
 every_action_costs_one_mp :: proc(t: ^testing.T) {
-	cmds := [?]Command{.Forward, .Backward, .Hull_Left, .Hull_Right, .Turret_Left, .Turret_Right, .Aim_South}
+	cmds := [?]Command{.Forward, .Backward, .Hull_Left, .Hull_Right, .Turret_Left, .Turret_Right, .Aim_South, .Fire}
 	for cmd in cmds {
 		g := playing()
 		press(&g, cmd)
@@ -115,11 +121,11 @@ new_needs_two_presses_once_moved :: proc(t: ^testing.T) {
 	press(&g, .Forward)
 	press(&g, .New)
 	testing.expect_value(t, g.phase, Phase.Play)
-	press(&g, .New)
+	press(&g, .New) // a new map
 	testing.expect_value(t, g.phase, Phase.Title)
 	testing.expect_value(t, g.turn, 1)
 	testing.expect_value(t, g.mp, MP_PER_TURN)
-	testing.expect_value(t, g.tank, Tank{x = MID_X, z = MID_Z})
+	testing.expect(t, passable(at(&g, g.tank.x, g.tank.z)), "the tank starts on land")
 }
 
 @(test)
@@ -134,4 +140,92 @@ picture_catches_up_the_short_way :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.px, f32(g.tank.x))
 	testing.expect_value(t, g.hull_deg, f32(90))
 	testing.expect_value(t, g.turret_deg, f32(270))
+}
+
+@(test)
+maps_have_rivers_bridges_and_trees :: proc(t: ^testing.T) {
+	for seed in u64(1) ..= 40 {
+		g := new_game(seed)
+		count: [Terrain]int
+		for c in g.cells {count[c] += 1}
+		testing.expect(t, count[.Water] >= GRID_W + GRID_H - 4, "two rivers")
+		testing.expect(t, count[.Bridge] >= 4, "bridges")
+		testing.expect(t, count[.Tree] > MAP_CELLS / 20, "trees")
+		// Around the tank's start there are no trees.
+		for dz in -1 ..= 1 do for dx in -1 ..= 1 {
+			x, z := g.tank.x + dx, g.tank.z + dz
+			if on_board(x, z) {testing.expect(t, at(&g, x, z) != .Tree, "a clearing at the start")}
+		}
+		// With every tree shot down, the tank can reach all the land: the bridges join the banks.
+		seen: [MAP_CELLS]bool
+		stack: [MAP_CELLS]int
+		top := 1
+		stack[0] = g.tank.z * GRID_W + g.tank.x
+		seen[stack[0]] = true
+		reached := 1
+		for top > 0 {
+			top -= 1
+			i := stack[top]
+			for d in 0 ..< 4 {
+				x, z := i % GRID_W + DX[d], i / GRID_W + DZ[d]
+				j := z * GRID_W + x
+				if !on_board(x, z) || seen[j] || g.cells[j] == .Water {continue}
+				seen[j] = true
+				reached += 1
+				stack[top] = j
+				top += 1
+			}
+		}
+		testing.expectf(t, reached == MAP_CELLS - count[.Water], "seed %d: all land reachable (%d of %d)", seed, reached, MAP_CELLS - count[.Water])
+	}
+}
+
+@(test)
+trees_and_water_stop_the_tank_for_free :: proc(t: ^testing.T) {
+	g := playing()
+	set(&g, MID_X, MID_Z - 1, .Tree)
+	press(&g, .Forward)
+	testing.expect_value(t, g.tank.z, MID_Z)
+	set(&g, MID_X, MID_Z - 1, .Water)
+	press(&g, .Forward)
+	testing.expect_value(t, g.tank.z, MID_Z)
+	testing.expect_value(t, g.mp, MP_PER_TURN)
+	set(&g, MID_X, MID_Z - 1, .Bridge)
+	press(&g, .Forward)
+	testing.expect_value(t, g.tank.z, MID_Z - 1)
+}
+
+@(test)
+a_shell_fells_the_first_tree_over_water :: proc(t: ^testing.T) {
+	g := playing()
+	set(&g, MID_X + 1, MID_Z, .Water)
+	set(&g, MID_X + 3, MID_Z, .Tree)
+	set(&g, MID_X + 4, MID_Z, .Tree)
+	press(&g, .Fire) // north: open grass, nothing to hit
+	testing.expect_value(t, g.felled, -1)
+	testing.expect_value(t, g.mp, MP_PER_TURN - 1)
+	press(&g, .Aim_East)
+	press(&g, .Fire)
+	testing.expect_value(t, at(&g, MID_X + 3, MID_Z), Terrain.Grass)
+	testing.expect_value(t, at(&g, MID_X + 4, MID_Z), Terrain.Tree) // only the first
+	testing.expect_value(t, at(&g, MID_X + 1, MID_Z), Terrain.Water)
+	testing.expect_value(t, g.turn, 2)
+	press(&g, .Fire)
+	testing.expect_value(t, at(&g, MID_X + 4, MID_Z), Terrain.Grass)
+	// The picture: the shell flies, then the tree comes down.
+	testing.expect(t, g.shot_live, "a shell in flight")
+	for _ in 0 ..< 30 {update(&g, 1.0 / 60)}
+	testing.expect(t, !g.shot_live, "the shell has landed")
+}
+
+@(test)
+shells_have_a_range :: proc(t: ^testing.T) {
+	g := playing()
+	g.tank = {x = 0, z = MID_Z, turret = 1}
+	set(&g, SHOT_RANGE + 1, MID_Z, .Tree)
+	press(&g, .Fire)
+	testing.expect_value(t, at(&g, SHOT_RANGE + 1, MID_Z), Terrain.Tree)
+	set(&g, SHOT_RANGE, MID_Z, .Tree)
+	press(&g, .Fire)
+	testing.expect_value(t, at(&g, SHOT_RANGE, MID_Z), Terrain.Grass)
 }

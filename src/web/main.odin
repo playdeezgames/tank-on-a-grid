@@ -19,6 +19,10 @@ foreign canvas {
 	play_sound :: proc(sound: i32) ---
 	// Bitmap text (m5x7). y is the baseline; x is the centre when centered.
 	draw_text :: proc(x, y: f32, text: string, rgb: u32, scale: i32, centered: bool) ---
+	random_seed :: proc() -> f64 ---
+	// Kept between visits in localStorage: 0 the key panels hidden (1) or shown (0).
+	load_flag :: proc(which: i32) -> i32 ---
+	save_flag :: proc(which, value: i32) ---
 }
 
 W :: 320
@@ -40,6 +44,13 @@ AMBER :: 0xf2c14e
 CYAN :: 0x5ac8fa
 MAGENTA :: 0xe86fd0
 TREAD :: 0x4f7a5a
+WATER_FILL :: 0x0a2440
+WATER_LINE :: 0x2a6fb8
+RIPPLE :: 0x4f9ad8
+LEAF_FILL :: 0x0f3a1f
+LEAF_LINE :: 0x3fa866
+WOOD_FILL :: 0x1a140a
+WOOD_LINE :: 0x9a7438
 
 // A floor tile, in cells (a cell is 1 by 1).
 TILE_W :: 0.92
@@ -60,6 +71,16 @@ pitch_cos, pitch_sin: f32
 anim: f32
 hover_cell := -1
 hover_cap := -1
+show_keys := true // the HULL and TURRET key panels; H shows or hides them
+
+// Shows or hides the key panels, and remembers it.
+@(export)
+toggle_keys :: proc "c" () {
+	context = ctx
+	show_keys = !show_keys
+	save_flag(0, 0 if show_keys else 1)
+	play_sound(i32(game.Sound.Step))
+}
 flash_cmd: game.Command
 flash_t: f32 // seconds the key just used stays lit on screen
 
@@ -71,7 +92,8 @@ send :: proc(cmd: game.Command) {
 
 main :: proc() {
 	ctx = context
-	state = game.new_game()
+	state = game.new_game(u64(random_seed()))
+	show_keys = load_flag(0) == 0
 	focal = (W / 2) / math.tan(f32(FOV_DEG) * math.PI / 360)
 	pitch_cos, pitch_sin = math.cos(f32(PITCH_DEG) * math.PI / 180), math.sin(f32(PITCH_DEG) * math.PI / 180)
 }
@@ -95,11 +117,19 @@ click :: proc "c" (x, y: f32, button: i32) {
 	}
 	if y >= STRIP_Y {
 		b := int(x / (W / f32(len(BUTTONS))))
-		if b >= 0 && b < len(BUTTONS) {send(BUTTONS[b].cmd)}
+		if b == len(BUTTONS) - 1 {
+			toggle_keys()
+		} else if b >= 0 && b < len(BUTTONS) {
+			send(BUTTONS[b].cmd)
+		}
 		return
 	}
 	if k := cap_at(x, y); k >= 0 {
 		send(CAPS[k].cmd)
+		return
+	}
+	if button == 1 {
+		send(.Fire) // the middle button fires
 		return
 	}
 	if i := cell_at(x, y); i >= 0 {game.click(&state, i % game.GRID_W, i / game.GRID_W, button == 2)}
@@ -292,13 +322,71 @@ draw_map :: proc() {
 	// The tiles are flat, so any order paints right.
 	x0, z0, x1, z1 := in_view()
 	for z in z0 ..= z1 do for x in x0 ..= x1 {
-		i := z * game.GRID_W + x
-		c := cell_centre(i)
-		draw_world_box({c.x - TILE_W / 2, 0, c.z - TILE_W / 2}, {c.x + TILE_W / 2, TILE_H, c.z + TILE_W / 2}, TILE_FILL, 1, TILE_LINE)
+		draw_ground(z * game.GRID_W + x)
 	}
 	if hover_cell >= 0 {
 		q := top_quad(hover_cell, 0.06)
 		fill_world_poly(q[:], HILITE, 0, DIM, true)
+	}
+}
+
+// A cell's ground: a grass tile, or water sunk below the tiles (with a ripple), or water with a bridge's
+// deck and rails across it, the long way over the river.
+draw_ground :: proc(i: int) {
+	c := cell_centre(i)
+	t := state.cells[i]
+	if t == .Grass || t == .Tree {
+		draw_world_box({c.x - TILE_W / 2, 0, c.z - TILE_W / 2}, {c.x + TILE_W / 2, TILE_H, c.z + TILE_W / 2}, TILE_FILL, 1, TILE_LINE)
+		return
+	}
+	draw_world_box({c.x - 0.5, -0.12, c.z - 0.5}, {c.x + 0.5, -0.06, c.z + 0.5}, WATER_FILL, 1, WATER_FILL)
+	wave := 0.18 * math.sin(anim * 1.6 + c.x * 1.3 + c.z * 0.7)
+	draw_world_line({c.x - 0.3 + wave, -0.06, c.z - 0.15}, {c.x + 0.05 + wave, -0.06, c.z - 0.15}, RIPPLE)
+	draw_world_line({c.x - 0.05 - wave, -0.06, c.z + 0.2}, {c.x + 0.3 - wave, -0.06, c.z + 0.2}, WATER_LINE)
+	if t != .Bridge {return}
+	// The river runs north to south here when there is water above or below: then the bridge spans east to west.
+	x, z := i % game.GRID_W, i / game.GRID_W
+	wet :: proc(x, z: int) -> bool {return game.on_board(x, z) && game.at(&state, x, z) != .Grass && game.at(&state, x, z) != .Tree}
+	ew := wet(x, z - 1) || wet(x, z + 1)
+	deg: f32 = 90 if ew else 0
+	draw_box(turned_box(c, -0.02, TILE_H, -0.34, -0.5, 0.34, 0.5, deg), WOOD_FILL, 1, WOOD_LINE)
+	for side in ([2]f32{-0.34, 0.28}) {
+		draw_box(turned_box(c, TILE_H, TILE_H + 0.1, side, -0.5, side + 0.06, 0.5, deg), WOOD_FILL, 1, WOOD_LINE)
+	}
+}
+
+// A tree: a trunk and three tiers of leaves, narrowing upward.
+draw_tree :: proc(i: int) {
+	c := cell_centre(i)
+	draw_world_box({c.x - 0.07, TILE_H, c.z - 0.07}, {c.x + 0.07, 0.3, c.z + 0.07}, WOOD_FILL, 1, WOOD_LINE)
+	tiers := [3][3]f32{{0.38, 0.26, 0.52}, {0.27, 0.52, 0.76}, {0.15, 0.76, 0.98}}
+	for tr in tiers {
+		draw_world_box({c.x - tr[0], tr[1], c.z - tr[0]}, {c.x + tr[0], tr[2], c.z + tr[0]}, LEAF_FILL, 1, LEAF_LINE)
+	}
+}
+
+// Trees and the tank, row by row from the far side, so nearer things paint over farther ones; then the shell.
+draw_things :: proc() {
+	g := &state
+	x0, z0, x1, z1 := in_view()
+	tank_row := int(g.pz + 0.5)
+	for z in z0 ..= z1 {
+		for x in x0 ..= x1 {
+			i := z * game.GRID_W + x
+			if g.cells[i] == .Tree || (g.shot_live && g.felled == i) {draw_tree(i)}
+		}
+		if z == tank_row {draw_tank()}
+	}
+	d := g.shot_dir
+	dir := V3{f32(game.DX[d]), 0, f32(game.DZ[d])}
+	base := V3{g.shot_from.x + 0.5, 0.33 + TILE_H, g.shot_from.y + 0.5}
+	if g.shot_live {
+		p := base + dir * min(max(g.shot_t, 0.6), g.shot_len)
+		draw_world_box(p - 0.06, p + 0.06, AMBER, 1, HILITE)
+	} else if g.burst_t > 0 {
+		p := base + dir * g.shot_len
+		r := 0.15 + (0.35 - g.burst_t) * 1.4
+		draw_world_box({p.x - r, TILE_H, p.z - r}, {p.x + r, TILE_H + r, p.z + r}, AMBER, g.burst_t, AMBER)
 	}
 }
 
@@ -380,8 +468,9 @@ Button :: struct {
 	label: string,
 	cmd:   game.Command,
 }
-BUTTONS := [2]Button{{"Space", .End_Turn}, {"N", .New}}
-BUTTON_TEXT := [2]string{"end turn, lose MP", "start over"}
+// The last button is H, which shows or hides the key panels (not a game command).
+BUTTONS := [3]Button{{"Space", .End_Turn}, {"N", .New}, {"H", .Start}}
+BUTTON_TEXT := [3]string{"end turn", "new map", "keys"}
 
 // On-screen keys: every control, where its key sits on the keyboard, in two panels over the map (the
 // hull's on the left, the turret's on the right). Each can be clicked or tapped too.
@@ -403,9 +492,11 @@ CAPS := [?]Cap {
 	{"J", 267, 43, CAP, .Aim_West},
 	{"K", 280, 43, CAP, .Aim_South},
 	{"L", 293, 43, CAP, .Aim_East},
+	{"F fire", 267, 56, 37, .Fire},
 }
 
 cap_at :: proc(x, y: f32) -> int {
+	if !show_keys {return -1}
 	for c, k in CAPS {
 		if x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + CAP {return k}
 	}
@@ -438,7 +529,7 @@ draw :: proc() {
 	clear_screen(BG)
 	cam = make_cam()
 	draw_map()
-	draw_tank()
+	draw_things()
 	switch state.phase {
 	case .Title:
 		draw_title()
@@ -479,10 +570,16 @@ draw_hud :: proc() {
 		pts := [8]f32{x + 2, STRIP_Y, x + bw - 2, STRIP_Y, x + bw - 2, H - 1, x + 2, H - 1}
 		poly(&pts[0], 4, BG, 1, FLOOR_LINE, false)
 		kw: f32 = 30 if len(b.label) > 1 else CAP
-		keycap(x + 6, STRIP_Y + 1, kw, b.label, b.cmd, AMBER)
-		draw_text(x + 12 + kw, H - 4, BUTTON_TEXT[i], DIM, 1, false)
+		text := BUTTON_TEXT[i]
+		if i == len(BUTTONS) - 1 {
+			keycap(x + 6, STRIP_Y + 1, kw, b.label, .Start, AMBER, on = show_keys)
+			text = "hide keys" if show_keys else "show keys"
+		} else {
+			keycap(x + 6, STRIP_Y + 1, kw, b.label, b.cmd, AMBER)
+		}
+		draw_text(x + 12 + kw, H - 4, text, DIM, 1, false)
 	}
-	draw_key_panels()
+	if show_keys {draw_key_panels()}
 }
 
 // One key: a box with its letter. Lit for a moment when used, brighter under the pointer, dim when it
@@ -502,12 +599,13 @@ keycap :: proc(x, y, w: f32, label: string, cmd: game.Command, rgb: u32, hovered
 
 draw_key_panels :: proc() {
 	g := &state
-	panel(3, PANEL_Y, 67, 82)
+	panel(3, PANEL_Y, 67, 92)
 	draw_text(35, PANEL_Y + 9, "HULL", CYAN, 1, true)
-	panel(253, PANEL_Y, 317, 82)
+	panel(253, PANEL_Y, 317, 92)
 	draw_text(285, PANEL_Y + 9, "TURRET", MAGENTA, 1, true)
 	for c, k in CAPS {
 		rgb: u32 = CYAN if k < 4 else MAGENTA
+		if c.cmd == .Fire {rgb = AMBER}
 		// The pointing key for the way the gun points now is filled in, so the keys show the aim.
 		on := false
 		#partial switch c.cmd {
@@ -522,19 +620,21 @@ draw_key_panels :: proc() {
 		}
 		keycap(c.x, c.y, c.w, c.label, c.cmd, rgb, hover_cap == k, on)
 	}
-	draw_text(35, 65, "W S drive", DIM, 1, true)
-	draw_text(35, 74, "A D turn", DIM, 1, true)
-	draw_text(285, 65, "Q E turn", DIM, 1, true)
-	draw_text(285, 74, "IJKL point", DIM, 1, true)
+	draw_text(35, 68, "W S drive", DIM, 1, true)
+	draw_text(35, 78, "A D turn", DIM, 1, true)
+	draw_text(285, 79, "Q E turn", DIM, 1, true)
+	draw_text(285, 88, "IJKL point", DIM, 1, true)
 }
 
 draw_title :: proc() {
-	panel(30, 40, W - 30, 162)
-	draw_text(W / 2, 66, "TANK ON A GRID", AMBER, 2, true)
-	draw_text(W / 2, 82, fmt.tprintf("%d MP a turn. Every move costs 1 MP.", game.MP_PER_TURN), TEXT, 1, true)
-	draw_text(W / 2, 96, "Up and Down drive  Left and Right turn the hull", DIM, 1, true)
-	draw_text(W / 2, 106, "Q and E turn the turret  IJKL point it", DIM, 1, true)
-	draw_text(W / 2, 116, "Click to drive or turn  right click to aim", DIM, 1, true)
-	draw_text(W / 2, 126, "Space ends the turn  N starts over", DIM, 1, true)
-	draw_text(W / 2, 146, "Press Space or click to start", HILITE if int(anim * 2) % 2 == 0 else TEXT, 1, true)
+	panel(26, 30, W - 26, 172)
+	draw_text(W / 2, 54, "TANK ON A GRID", AMBER, 2, true)
+	draw_text(W / 2, 70, fmt.tprintf("%d MP a turn. Every action costs 1 MP.", game.MP_PER_TURN), TEXT, 1, true)
+	draw_text(W / 2, 84, "Up and Down drive  Left and Right turn the hull", DIM, 1, true)
+	draw_text(W / 2, 94, "Q and E turn the turret  IJKL point it", DIM, 1, true)
+	draw_text(W / 2, 104, "F fires: a shell knocks a tree down", DIM, 1, true)
+	draw_text(W / 2, 114, "Rivers stop the tank; cross at a bridge", DIM, 1, true)
+	draw_text(W / 2, 124, "Click to drive  right click aim  middle fire", DIM, 1, true)
+	draw_text(W / 2, 134, "Space ends the turn  N new map  H keys", DIM, 1, true)
+	draw_text(W / 2, 156, "Press Space or click to start", HILITE if int(anim * 2) % 2 == 0 else TEXT, 1, true)
 }

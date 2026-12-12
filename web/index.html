@@ -133,6 +133,8 @@
     { noise: 0.25, filter: 1800, gain: 0.25 },                                       // Start
     { noise: 0.10, filter: 900, gain: 0.35 },                                        // Hull (treads pivot)
     { wave: "triangle", notes: [[392, 0.05], [523, 0.08]], gain: 0.07 },             // Turn_Over (MP back)
+    { noise: 0.18, filter: 3200, gain: 0.5 },                                        // Fire (the gun)
+    { noise: 0.45, filter: 700, gain: 0.45 },                                        // Timber (a tree comes down)
   ];
   let audio = null;
   const unlock = () => {
@@ -172,18 +174,25 @@
   // --- Input ----------------------------------------------------------------------------------
   // Commands match `Command` in game/game.odin.
   const FORWARD = 0, BACKWARD = 1, HULL_LEFT = 2, HULL_RIGHT = 3, TURRET_LEFT = 4, TURRET_RIGHT = 5,
-    AIM_N = 6, AIM_E = 7, AIM_S = 8, AIM_W = 9, END_TURN = 10, START = 11, NEW = 12;
+    AIM_N = 6, AIM_E = 7, AIM_S = 8, AIM_W = 9, END_TURN = 10, START = 11, NEW = 12, FIRE = 13;
   // Arrows or WASD drive the hull (up forward, down back, left and right turn it); Q and E turn the turret
   // a quarter, I J K L point it straight north, west, south, east; Space or Enter ends the turn.
   const KEYS = {
     ArrowUp: FORWARD, KeyW: FORWARD, ArrowDown: BACKWARD, KeyS: BACKWARD,
     ArrowLeft: HULL_LEFT, KeyA: HULL_LEFT, ArrowRight: HULL_RIGHT, KeyD: HULL_RIGHT,
     KeyQ: TURRET_LEFT, KeyE: TURRET_RIGHT, KeyI: AIM_N, KeyL: AIM_E, KeyK: AIM_S, KeyJ: AIM_W,
-    Space: END_TURN, Enter: END_TURN, NumpadEnter: END_TURN, KeyN: NEW,
+    Space: END_TURN, Enter: END_TURN, NumpadEnter: END_TURN, KeyN: NEW, KeyF: FIRE,
   };
+  // H shows or hides the on-screen key panels (the page, not the game).
+  const HIDE_KEYS = "KeyH";
   const send = (cmd) => { if (ex().press) ex().press(cmd); };
   addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === HIDE_KEYS) {
+      e.preventDefault();
+      if (!e.repeat && ex().toggle_keys) ex().toggle_keys();
+      return;
+    }
     const cmd = KEYS[e.code];
     if (cmd === undefined) return;
     e.preventDefault();
@@ -198,7 +207,7 @@
   cv.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     const [x, y] = logical(e);
-    if (ex().click) ex().click(x, y, e.button === 2 ? 2 : 0);
+    if (ex().click) ex().click(x, y, e.button === 2 ? 2 : e.button === 1 ? 1 : 0);
   });
   cv.addEventListener("pointermove", (e) => {
     if (e.pointerType !== "mouse") return;
@@ -207,7 +216,7 @@
   });
   cv.addEventListener("contextmenu", (e) => e.preventDefault());
   // Gamepad: d-pad or left stick drive and turn the hull, LB / RB turn the turret, the right stick points
-  // it, A ends the turn, Back or Start new.
+  // it, RT or X fires, A ends the turn, Y shows or hides the keys, Back or Start new.
   const padWas = {};
   const pollPad = () => {
     const now = {};
@@ -216,6 +225,8 @@
       const b = (i) => p.buttons[i] && p.buttons[i].pressed;
       const ax = p.axes[0] || 0, ay = p.axes[1] || 0, rx = p.axes[2] || 0, ry = p.axes[3] || 0;
       if (b(0)) now[END_TURN] = true;
+      if (b(7) || b(2)) now[FIRE] = true;
+      if (b(3)) now.keys = true;
       if (b(4)) now[TURRET_LEFT] = true;
       if (b(5)) now[TURRET_RIGHT] = true;
       if (b(8) || b(9)) now[NEW] = true;
@@ -228,19 +239,26 @@
         else now[ry > 0 ? AIM_S : AIM_N] = true;
       }
     }
-    for (const k in now) if (!padWas[k]) send(+k);
+    for (const k in now) if (!padWas[k]) {
+      if (k === "keys") { if (ex().toggle_keys) ex().toggle_keys(); } else send(+k);
+    }
     for (const k in padWas) delete padWas[k];
     Object.assign(padWas, now);
     requestAnimationFrame(pollPad);
   };
   requestAnimationFrame(pollPad);
 
+  // Kept between visits: whether the key panels are hidden.
+  const FLAGS = ["tank-on-a-grid-keys-hidden"];
   odin.runWasm("game.wasm?v=__BUILD__", null, {
     canvas: {
       clear_screen: (rgb) => { ctx.fillStyle = css(rgb); ctx.fillRect(0, 0, W, H); },
       poly,
       line,
       play_sound: (id) => playSound(id),
+      random_seed: () => Math.floor(Math.random() * 2 ** 31) * 4096 + (Date.now() % 4096),
+      load_flag: (which) => { try { return +(localStorage.getItem(FLAGS[which]) || 0) | 0; } catch (e) { return 0; } },
+      save_flag: (which, value) => { try { localStorage.setItem(FLAGS[which], value); } catch (e) {} },
       draw_text: (x, y, ptr, len, rgb, scale, centered) => {
         drawBitmapText(x, y, memory.loadString(ptr, len), rgb, scale, centered);
       },
