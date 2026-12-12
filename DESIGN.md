@@ -10,19 +10,25 @@ Working name, chosen by the agent.
 - December 12, 2026: it is turn based.
 - December 12, 2026: "the direction of movement for the tank should be independent of how the turret is
   pointed." The turret points in the world; driving does not turn it.
+- December 12, 2026: "we want to turn the tank as well as the turret. and i want to have the concept of
+  'movement points' per turn. a turn is 1 MP, move forward is 1MP, move backwards is 1 MP. turning the
+  turret to any direction is 1 MP." A quarter turn of the hull in place, a cell forward or a cell back
+  each cost 1 MP; pointing the turret any way (even a half turn) costs 1 MP.
 
 ## Provisional choices (the agent's, December 12, 2026; confirm with the user)
 
 - An 8 by 6 board (Poips!' small size; at 12 by 9 the tank was too small to read). The tank starts in the
   middle, hull and turret north. No walls, enemies, firing or goal yet.
-- A turn is one cell driven or one quarter turn of the turret. Driving swings the hull to face the way
-  driven, in the same turn (no backing up). The board's edge stops the tank and costs no turn.
+- 3 MP each turn. The turn ends when they run out, or early with Space (what is left is lost). A turn of
+  the hull is a quarter. Already pointing the turret where asked, and the board's edge, cost nothing.
 - Four directions for the turret, as the grid.
 - Look: Poips!' camera (fixed, from the south, pitched 74 degrees), table and floor grid, dark green palette,
   m5x7 text, 320 by 200. Flat floor tiles; the hull cyan with an amber lamp on its front, treads green, the
   turret and gun magenta. Moves and turns animate.
-- Controls: arrows or WASD drive, Q and E turn the turret anticlockwise and clockwise, N starts over (twice
-  once driven). Left click (or tap) drives one cell toward a tile, right click turns the turret toward it
-  (the short way; a half turn takes two). A strip of buttons for touch: Q, E, N. Gamepad: d-pad or stick
-  drive, LB / RB (or X / B) turn the turret, Back or Start new.
+- Controls: Up and Down (or W and S) drive forward and back, Left and Right (A and D) turn the hull, Q and E
+  turn the turret a quarter, I J K L point it north, west, south, east, Space or Enter ends the turn, N
+  starts over (twice once moved). Left click (or tap): a tile ahead drives forward, behind backs up, to a
+  side turns the hull toward it; right click points the turret at it. Strip: Q, E, Space end turn, N.
+  Gamepad: d-pad or left stick drive and turn the hull, LB / RB turn the turret, the right stick points
+  it, A ends the turn, Back or Start new. The HUD shows the turn and the MP left as pips.
 - Effect sounds only; nothing is saved.

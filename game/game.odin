@@ -1,9 +1,15 @@
-// Rules and state for Tank on a Grid: a tank driven one cell a turn, its turret aimed on its own. No JS
-// here; the browser layer in src/web draws it in wireframe 3D (Poips!' look) and routes input.
+// Rules and state for Tank on a Grid: a tank on a grid spending movement points (MP) each turn to drive,
+// turn its hull and aim its turret, the turret apart from the hull. No JS here; the browser layer in
+// src/web draws it in wireframe 3D (Poips!' look) and routes input.
 package game
 
 GRID_W :: 8
 GRID_H :: 6
+
+// MP the tank has each turn. Every action costs 1 MP (the user, December 12, 2026): a quarter turn of the
+// hull, a cell forward, a cell back, or pointing the turret any way at all.
+MP_PER_TURN :: 3
+MP_COST :: 1
 
 // Directions: 0 north (up the screen; the camera looks north), 1 east, 2 south, 3 west.
 DX := [4]int{0, 1, 0, -1}
@@ -17,12 +23,17 @@ Phase :: enum u8 {
 
 // Order matches the page's command constants (web/index.html).
 Command :: enum u8 {
-	Up,
-	Down,
-	Left,
-	Right,
-	Turret_Left, // anticlockwise
-	Turret_Right, // clockwise
+	Forward,
+	Backward,
+	Hull_Left, // anticlockwise, seen from above
+	Hull_Right, // clockwise
+	Turret_Left,
+	Turret_Right,
+	Aim_North,
+	Aim_East,
+	Aim_South,
+	Aim_West,
+	End_Turn,
 	Start,
 	New,
 }
@@ -34,12 +45,14 @@ Sound :: enum u8 {
 	Drive,
 	Turret,
 	Start,
+	Hull,
+	Turn_Over,
 }
 
 Tank :: struct {
 	x, z:   int,
-	hull:   int, // the way the hull faces: the way it last drove
-	turret: int, // the way the gun points, in the world: driving does not turn it
+	hull:   int, // the way the hull faces; forward is this way
+	turret: int, // the way the gun points, in the world: neither driving nor turning the hull moves it
 }
 
 NOTE_SECS :: 3.0
@@ -49,7 +62,8 @@ TURN_SPEED :: 720.0 // degrees a second, in the picture
 Game :: struct {
 	phase:      Phase,
 	tank:       Tank,
-	turns:      int,
+	turn:       int, // the turn now, from 1
+	mp:         int, // MP left this turn
 	new_armed:  bool,
 	note:       string,
 	note_t:     f32,
@@ -68,10 +82,10 @@ new_game :: proc() -> Game {
 	return g
 }
 
-// The tank in the middle of the board, hull and turret facing north.
+// The tank in the middle of the board, hull and turret facing north, on turn 1 with full MP.
 reset :: proc(g: ^Game) {
 	g.tank = {x = GRID_W / 2, z = GRID_H / 2}
-	g.turns = 0
+	g.turn, g.mp = 1, MP_PER_TURN
 	g.new_armed = false
 	g.note, g.note_t = "", 0
 	snap(g)
@@ -103,6 +117,9 @@ say :: proc(g: ^Game, s: string) {
 	g.note, g.note_t = s, NOTE_SECS
 }
 
+// Has this turn moved anything yet, or any turn before it?
+moved :: proc(g: ^Game) -> bool {return g.turn > 1 || g.mp < MP_PER_TURN}
+
 press :: proc(g: ^Game, cmd: Command) {
 	if g.phase == .Title {
 		g.phase = .Play
@@ -111,21 +128,31 @@ press :: proc(g: ^Game, cmd: Command) {
 	}
 	if cmd != .New {g.new_armed = false}
 	switch cmd {
-	case .Up:
-		drive(g, 0)
-	case .Right:
-		drive(g, 1)
-	case .Down:
-		drive(g, 2)
-	case .Left:
-		drive(g, 3)
+	case .Forward:
+		drive(g, false)
+	case .Backward:
+		drive(g, true)
+	case .Hull_Left:
+		turn_hull(g, false)
+	case .Hull_Right:
+		turn_hull(g, true)
 	case .Turret_Left:
-		turn_turret(g, false)
+		aim(g, (g.tank.turret + 3) % 4)
 	case .Turret_Right:
-		turn_turret(g, true)
+		aim(g, (g.tank.turret + 1) % 4)
+	case .Aim_North:
+		aim(g, 0)
+	case .Aim_East:
+		aim(g, 1)
+	case .Aim_South:
+		aim(g, 2)
+	case .Aim_West:
+		aim(g, 3)
+	case .End_Turn:
+		end_turn(g)
 	case .Start:
 	case .New:
-		if g.new_armed || g.turns == 0 {
+		if g.new_armed || !moved(g) {
 			reset(g)
 			g.phase = .Title
 			sound(g, .Step)
@@ -137,9 +164,23 @@ press :: proc(g: ^Game, cmd: Command) {
 	}
 }
 
-// One turn: the tank drives one cell the way d points, and the hull swings round to face it. The turret
-// keeps pointing where it was. The edge of the board stops it, and a stop costs no turn.
-drive :: proc(g: ^Game, d: int) {
+// Takes the cost of an action; the turn ends by itself when the MP are gone.
+spend :: proc(g: ^Game) {
+	g.mp -= MP_COST
+	if g.mp <= 0 {end_turn(g)}
+}
+
+// The next turn, with full MP. Ending early throws away what was left.
+end_turn :: proc(g: ^Game) {
+	g.turn += 1
+	g.mp = MP_PER_TURN
+	sound(g, .Turn_Over)
+}
+
+// One cell forward (the way the hull faces) or back, for 1 MP. The hull and turret keep their ways. The
+// board's edge stops the tank, and a stop costs nothing.
+drive :: proc(g: ^Game, backward: bool) {
+	d := (g.tank.hull + 2) % 4 if backward else g.tank.hull
 	x, z := g.tank.x + DX[d], g.tank.z + DZ[d]
 	if !on_board(x, z) {
 		sound(g, .Bump)
@@ -147,16 +188,27 @@ drive :: proc(g: ^Game, d: int) {
 		return
 	}
 	g.tank.x, g.tank.z = x, z
-	g.tank.hull = d
-	g.turns += 1
 	sound(g, .Drive)
+	spend(g)
 }
 
-// One turn: the turret turns a quarter, clockwise (seen from above) or back.
-turn_turret :: proc(g: ^Game, clockwise: bool) {
-	g.tank.turret = (g.tank.turret + (1 if clockwise else 3)) % 4
-	g.turns += 1
+// A quarter turn of the hull in place, for 1 MP. The turret keeps pointing where it was.
+turn_hull :: proc(g: ^Game, clockwise: bool) {
+	g.tank.hull = (g.tank.hull + (1 if clockwise else 3)) % 4
+	sound(g, .Hull)
+	spend(g)
+}
+
+// Points the turret at d, any way at all, for 1 MP; already pointing there costs nothing.
+aim :: proc(g: ^Game, d: int) {
+	if d == g.tank.turret {
+		sound(g, .Bump)
+		say(g, "The turret already points that way.")
+		return
+	}
+	g.tank.turret = d
 	sound(g, .Turret)
+	spend(g)
 }
 
 // The way from the tank to cell (x, z), along the longer axis; -1 for the tank's own cell.
@@ -167,8 +219,9 @@ toward :: proc(g: ^Game, x, z: int) -> int {
 	return 2 if dz > 0 else 0
 }
 
-// A click on cell (x, z): drive one cell toward it, or (aim) turn the turret toward it, the short way round.
-click :: proc(g: ^Game, x, z: int, aim: bool) {
+// A click on cell (x, z). To drive: a cell ahead drives forward, one behind backs up, one to a side turns
+// the hull toward it. To aim (the right button): the turret points at it.
+click :: proc(g: ^Game, x, z: int, to_aim: bool) {
 	if g.phase != .Play {
 		press(g, .Start)
 		return
@@ -176,18 +229,19 @@ click :: proc(g: ^Game, x, z: int, aim: bool) {
 	d := toward(g, x, z)
 	if d < 0 {return}
 	g.new_armed = false
-	if !aim {
-		drive(g, d)
+	if to_aim {
+		aim(g, d)
 		return
 	}
-	switch (d - g.tank.turret + 4) % 4 {
+	switch (d - g.tank.hull + 4) % 4 {
 	case 0:
-		sound(g, .Bump)
-		say(g, "The turret already points that way.")
+		drive(g, false)
+	case 2:
+		drive(g, true)
+	case 1:
+		turn_hull(g, true)
 	case 3:
-		turn_turret(g, false)
-	case:
-		turn_turret(g, true) // a half turn takes two clicks, the first clockwise
+		turn_hull(g, false)
 	}
 }
 
@@ -220,5 +274,5 @@ update :: proc(g: ^Game, dt: f32) {
 status :: proc(g: ^Game) -> string {
 	if g.note_t > 0 {return g.note}
 	if g.new_armed {return "Press N again to start over."}
-	return "Arrows drive. Q and E turn the turret."
+	return "Each move costs 1 MP. Space ends the turn."
 }

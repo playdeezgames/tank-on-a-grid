@@ -74,8 +74,9 @@ press :: proc "c" (cmd: i32) {
 	game.press(&state, game.Command(cmd))
 }
 
-// A click or tap at logical pixel (x, y): the left button (or a tap) drives one cell toward the tile under
-// it, the right button turns the turret toward it; or a button in the bottom strip.
+// A click or tap at logical pixel (x, y): the left button (or a tap) on a tile ahead drives forward, behind
+// backs up, to a side turns the hull toward it; the right button points the turret at it; or a button in
+// the bottom strip.
 @(export)
 click :: proc "c" (x, y: f32, button: i32) {
 	context = ctx
@@ -346,7 +347,7 @@ Button :: struct {
 	label: string,
 	cmd:   game.Command,
 }
-BUTTONS := [3]Button{{"Q turret left", .Turret_Left}, {"E turret right", .Turret_Right}, {"N new", .New}}
+BUTTONS := [4]Button{{"Q turret", .Turret_Left}, {"E turret", .Turret_Right}, {"Space end turn", .End_Turn}, {"N new", .New}}
 
 draw :: proc() {
 	clear_screen(BG)
@@ -375,7 +376,15 @@ draw_hud :: proc() {
 	g := &state
 	band(0, 12)
 	band(STRIP_Y - 12, H)
-	draw_text(4, 9, fmt.tprintf("TURN %d", g.turns), TEXT, 1, false)
+	draw_text(4, 9, fmt.tprintf("TURN %d", g.turn), TEXT, 1, false)
+	// The MP left this turn as pips, then the count.
+	for k in 0 ..< game.MP_PER_TURN {
+		x := f32(52 + k * 8)
+		pts := [8]f32{x, 3, x + 6, 3, x + 6, 9, x, 9}
+		full := k < g.mp
+		poly(&pts[0], 4, AMBER, 0.9 if full else 0, AMBER if full else FLOOR_LINE, false)
+	}
+	draw_text(f32(54 + game.MP_PER_TURN * 8), 9, fmt.tprintf("MP %d", g.mp), AMBER, 1, false)
 	draw_text(W / 2, 9, fmt.tprintf("HULL %s", game.DIR_NAMES[g.tank.hull]), CYAN, 1, true)
 	draw_text(W - 4, 9, fmt.tprintf("TURRET %s", game.DIR_NAMES[g.tank.turret]), MAGENTA, 1, false)
 	draw_text(W / 2, STRIP_Y - 4, game.status(g), DIM, 1, true)
@@ -391,9 +400,10 @@ draw_hud :: proc() {
 draw_title :: proc() {
 	panel(30, 40, W - 30, 162)
 	draw_text(W / 2, 66, "TANK ON A GRID", AMBER, 2, true)
-	draw_text(W / 2, 84, "One cell a turn. The turret turns on its own.", TEXT, 1, true)
-	draw_text(W / 2, 100, "Arrows or WASD drive  Q and E turn the turret", DIM, 1, true)
-	draw_text(W / 2, 110, "Click a tile to drive toward it", DIM, 1, true)
-	draw_text(W / 2, 120, "right click to aim at it  N starts over", DIM, 1, true)
+	draw_text(W / 2, 82, fmt.tprintf("%d MP a turn. Every move costs 1 MP.", game.MP_PER_TURN), TEXT, 1, true)
+	draw_text(W / 2, 96, "Up and Down drive  Left and Right turn the hull", DIM, 1, true)
+	draw_text(W / 2, 106, "Q and E turn the turret  IJKL point it", DIM, 1, true)
+	draw_text(W / 2, 116, "Click to drive or turn  right click to aim", DIM, 1, true)
+	draw_text(W / 2, 126, "Space ends the turn  N starts over", DIM, 1, true)
 	draw_text(W / 2, 146, "Press Space or click to start", HILITE if int(anim * 2) % 2 == 0 else TEXT, 1, true)
 }
