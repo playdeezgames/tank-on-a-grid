@@ -15,12 +15,14 @@ Working name, chosen by the agent.
   turret to any direction is 1 MP." A quarter turn of the hull in place, a cell forward or a cell back
   each cost 1 MP; pointing the turret any way (even a half turn) costs 1 MP.
 - December 12, 2026: 3 MP a turn ("Keep 3").
+- December 12, 2026: "unspent MPs do not carry over. there needs to be a way to discard unused MP." Ending
+  the turn early discards them: Space or Enter, the strip's "Space end turn" button, or A on a gamepad.
 
 ## Provisional choices (the agent's, December 12, 2026; confirm with the user)
 
 - An 8 by 6 board (Poips!' small size; at 12 by 9 the tank was too small to read). The tank starts in the
   middle, hull and turret north. No walls, enemies, firing or goal yet.
-- The turn ends when they run out, or early with Space (what is left is lost). A turn of
+- The turn ends when the MP run out, or early (see above). A turn of
   the hull is a quarter. Already pointing the turret where asked, and the board's edge, cost nothing.
 - Four directions for the turret, as the grid.
 - Look: Poips!' camera (fixed, from the south, pitched 74 degrees), table and floor grid, dark green palette,
