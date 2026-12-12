@@ -28,9 +28,9 @@ Working name, chosen by the agent.
   yet. The camera stands back as far as it did for the 8 by 6 board and glides after the tank; only the
   cells around the tank are drawn. The map sits on a slab over the far floor grid.
 - The turn ends when the MP run out, or early (see above). A turn of
-  the hull is a quarter. Already pointing the turret where asked, and the board's edge, cost nothing.
+  the hull is a quarter. Already pointing the turret where asked, and the map's edge, cost nothing.
 - Four directions for the turret, as the grid.
-- Look: Poips!' camera (fixed, from the south, pitched 74 degrees), table and floor grid, dark green palette,
+- Look: Poips!' camera angle (from the south, pitched 74 degrees), floor grid, dark green palette,
   m5x7 text, 320 by 200. Flat floor tiles; the hull cyan with an amber lamp on its front, treads green, the
   turret and gun magenta. Moves and turns animate.
 - Controls: Up and Down (or W and S) drive forward and back, Left and Right (A and D) turn the hull, Q and E
