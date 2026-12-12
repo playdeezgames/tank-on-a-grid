@@ -6,7 +6,7 @@ import "core:testing"
 // An enemy on open grass, alive, facing d.
 add_enemy :: proc(g: ^Game, x, z, d: int) -> int {
 	i := g.n_enemies
-	g.enemies[i] = {tank = {x = x, z = z, hull = d, turret = d}, alive = true}
+	g.enemies[i] = {tank = {x = x, z = z, hull = d, turret = d}, alive = true, fuel = FUEL_MAX, ammo = AMMO_MAX}
 	snap_enemy(&g.enemies[i])
 	g.n_enemies += 1
 	return i
@@ -163,4 +163,31 @@ an_enemy_shoots_through_trees_to_reach_the_tank :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.armor, ARMOR_MAX)
 	press(&g, .End_Turn) // the next hits
 	testing.expect_value(t, g.armor, ARMOR_MAX - 1)
+}
+
+@(test)
+enemies_run_out_too :: proc(t: ^testing.T) {
+	g := playing()
+	// In line and in range, but out of shells: it does not fire.
+	a := add_enemy(&g, MID_X, MID_Z - 4, 2)
+	g.enemies[a].ammo = 0
+	press(&g, .End_Turn)
+	testing.expect_value(t, g.armor, ARMOR_MAX)
+	// With shells, it fires and uses one.
+	g.enemies[a].ammo = 2
+	press(&g, .End_Turn)
+	testing.expect_value(t, g.armor, ARMOR_MAX - 1)
+	testing.expect_value(t, g.enemies[a].ammo, 1)
+}
+
+@(test)
+enemies_burn_fuel_and_stop_without_it :: proc(t: ^testing.T) {
+	g := playing()
+	b := add_enemy(&g, MID_X + 3, MID_Z - 2, 0) // as before: backs down two cells to line up
+	press(&g, .End_Turn)
+	testing.expect_value(t, g.enemies[b].fuel, FUEL_MAX - 2)
+	c := add_enemy(&g, MID_X - 3, MID_Z + 2, 0)
+	g.enemies[c].fuel = 0
+	press(&g, .End_Turn)
+	testing.expect_value(t, g.enemies[c].tank, Tank{x = MID_X - 3, z = MID_Z + 2, hull = 0, turret = 0})
 }

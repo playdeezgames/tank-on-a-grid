@@ -11,6 +11,8 @@ MAX_SHOTS :: 16
 Enemy :: struct {
 	tank:       Tank,
 	alive:      bool,
+	fuel:       int, // as the player's (the user, December 12, 2026: enemies have limits too)
+	ammo:       int,
 	// The picture, as for the player's tank.
 	px, pz:     f32,
 	hull_deg:   f32,
@@ -70,7 +72,7 @@ place_enemies :: proc(g: ^Game) {
 		if near {continue}
 		d := below(g, 4)
 		e := &g.enemies[g.n_enemies]
-		e^ = {tank = {x = x, z = z, hull = d, turret = d}, alive = true}
+		e^ = {tank = {x = x, z = z, hull = d, turret = d}, alive = true, fuel = FUEL_MAX, ammo = AMMO_MAX}
 		snap_enemy(e)
 		g.n_enemies += 1
 	}
@@ -181,7 +183,9 @@ spot_score :: proc(g: ^Game, x, z: int) -> int {
 // quarter turn, which turns its turret too; 1 a cell, half along a road; 1 to point the turret; 1 a shot).
 // In line with the player and in range, it points its gun and fires; otherwise it moves to a better spot
 // (lining up first), turning its hull when it must. An enemy fires once a turn at most (the agent's rule, so
-// a lined-up enemy is not three hits a turn). Enemies have no fuel or shell limits.
+// a lined-up enemy is not three hits a turn). Enemies start with the player's fuel and shells and have no
+// way to get more (they leave pick-ups alone): out of fuel, an enemy sits and can still aim and fire; out
+// of shells, it still closes in, and is only in the way.
 enemies_act :: proc(g: ^Game) {
 	shots := 0
 	for i in 0 ..< g.n_enemies {
@@ -193,18 +197,20 @@ enemies_act :: proc(g: ^Game) {
 			if g.phase != .Play || mp <= 0 {break}
 			dx, dz := g.tank.x - e.tank.x, g.tank.z - e.tank.z
 			if abs(dx) + abs(dz) > WAKE_RANGE {break}
-			if d := line_way(e.tank.x, e.tank.z, g.tank.x, g.tank.z); d >= 0 && abs(dx) + abs(dz) <= SHOT_RANGE && !friend_in_way(g, i, d) {
+			if d := line_way(e.tank.x, e.tank.z, g.tank.x, g.tank.z); d >= 0 && e.ammo > 0 && abs(dx) + abs(dz) <= SHOT_RANGE && !friend_in_way(g, i, d) {
 				if mp < COST || fired {break}
 				mp -= COST
 				if e.tank.turret != d {
 					e.tank.turret = d
 				} else {
+					e.ammo -= 1
 					shoot(g, e.tank.x, e.tank.z, d, i, 0.25 + f32(shots) * 0.35)
 					shots += 1
 					fired = true
 				}
 				continue
 			}
+			if e.fuel <= 0 {break}
 			// The best open neighbour, if it beats staying put.
 			best, best_score := -1, spot_score(g, e.tank.x, e.tank.z) * 2
 			for d in 0 ..< 4 {
@@ -220,10 +226,12 @@ enemies_act :: proc(g: ^Game) {
 				cost := ROAD_COST if road_like(at(g, e.tank.x, e.tank.z)) && road_like(at(g, x, z)) else COST
 				if mp < cost {break}
 				mp -= cost
+				e.fuel -= 1
 				e.tank.x, e.tank.z = x, z
 			} else {
 				if mp < COST {break}
 				mp -= COST
+				e.fuel -= 1
 				turn := (best - e.tank.hull + 4) % 4
 				e.tank.hull = (e.tank.hull + turn) % 4
 				e.tank.turret = (e.tank.turret + turn) % 4
