@@ -9,7 +9,7 @@ Working name, chosen by the agent.
   The tank's turret is Poips!' dead end: a block with one arm.
 - December 12, 2026: it is turn based.
 - December 12, 2026: "the direction of movement for the tank should be independent of how the turret is
-  pointed." The turret points in the world; driving does not turn it.
+  pointed." The turret points in the world; driving does not turn it (turning the hull does, see below).
 - December 12, 2026: "we want to turn the tank as well as the turret. and i want to have the concept of
   'movement points' per turn. a turn is 1 MP, move forward is 1MP, move backwards is 1 MP. turning the
   turret to any direction is 1 MP." A quarter turn of the hull in place, a cell forward or a cell back
@@ -23,6 +23,12 @@ Working name, chosen by the agent.
   screen for every control (see below).
 - December 12, 2026: "needs trees. needs rivers. needs to shoot. shooting trees should destroy them" and
   "i should be able to toggle the key control overlay".
+- December 12, 2026: "when i turn the hull, the turret should also eqivalently turn, but it doesn't cost
+  additional mp". A hull quarter turn turns the turret the same quarter, all for the one MP. (Driving still
+  leaves the turret be.)
+- December 12, 2026: "it doesn't make sense to have a tree adjacent to a bridge." No tree in the 8 cells
+  around any bridge cell.
+- December 12, 2026: "i think it would be good to add roads." Roads join the bridges (see below).
 
 ## Provisional choices (the agent's, December 12, 2026; confirm with the user)
 
@@ -31,7 +37,15 @@ Working name, chosen by the agent.
   then 7 to 10 woods (random-walk clumps) and scattered trees (4 in 100). The tank starts on the land
   nearest the middle, in a clearing (no trees in the 3 by 3 around it). The camera stands back as far as it
   did for the 8 by 6 board and glides after the tank; only the cells around the tank are drawn.
-- Trees and water stop the tank (free, with a note); bridges carry it.
+- Bridges: each knows its span (east to west over a river running north to south). Where the second
+  river runs by a bridge of the first, the bridge goes on over up to 3 cells of water to land, or is taken
+  away; a pocket of land cut off by a bend gets a straight bridge (at most 6 cells) to the main land, or
+  is lost to the river.
+- Roads: every bridge end on land is road, and the ends are joined into one network by the cheapest paths
+  (a step 2, a bend 3 more, through a tree 1 more), so roads run straight, bend seldom and skirt woods; a
+  road gets on and off a bridge only the way it spans. An end the network leaves hanging runs straight on
+  to the map's edge. Roads clear the trees they cross. On roads the tank drives as on grass (no MP saving).
+- Trees and water stop the tank (free, with a note); bridges and roads carry it.
 - Firing (F, 1 MP like every action): a shell flies the way the turret points, up to 8 cells, over grass,
   water and bridges, and knocks down the first tree it meets (the cell becomes grass). The map's edge stops
   it. The tree stands until the shell arrives, then a burst.
@@ -40,7 +54,8 @@ Working name, chosen by the agent.
 - Four directions for the turret, as the grid.
 - Look: Poips!' camera angle (from the south, pitched 74 degrees), floor grid, dark green palette,
   m5x7 text, 320 by 200. Flat grass tiles; water sunk below them in blue with drifting ripples;
-  bridges a brown deck with rails; trees a trunk and three tiers of green leaves; the hull cyan with an amber lamp on its front, treads green, the
+  bridges a brown deck with rails; roads dark flat
+  strips with edge lines and a dashed middle, joined cell to cell like Poips!' pipes; trees a trunk and three tiers of green leaves; the hull cyan with an amber lamp on its front, treads green, the
   turret and gun magenta. Moves and turns animate.
 - Controls: Up and Down (or W and S) drive forward and back, Left and Right (A and D) turn the hull, Q and E
   turn the turret a quarter, I J K L point it north, west, south, east, Space or Enter ends the turn, N

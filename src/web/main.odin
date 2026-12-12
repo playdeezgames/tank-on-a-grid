@@ -51,6 +51,9 @@ LEAF_FILL :: 0x0f3a1f
 LEAF_LINE :: 0x3fa866
 WOOD_FILL :: 0x1a140a
 WOOD_LINE :: 0x9a7438
+ROAD_FILL :: 0x2b2a1e
+ROAD_EDGE :: 0x6a6040
+ROAD_MARK :: 0xb8a66a
 
 // A floor tile, in cells (a cell is 1 by 1).
 TILE_W :: 0.92
@@ -335,8 +338,9 @@ draw_map :: proc() {
 draw_ground :: proc(i: int) {
 	c := cell_centre(i)
 	t := state.cells[i]
-	if t == .Grass || t == .Tree {
+	if t == .Grass || t == .Tree || t == .Road {
 		draw_world_box({c.x - TILE_W / 2, 0, c.z - TILE_W / 2}, {c.x + TILE_W / 2, TILE_H, c.z + TILE_W / 2}, TILE_FILL, 1, TILE_LINE)
+		if t == .Road {draw_road(i)}
 		return
 	}
 	draw_world_box({c.x - 0.5, -0.12, c.z - 0.5}, {c.x + 0.5, -0.06, c.z + 0.5}, WATER_FILL, 1, WATER_FILL)
@@ -344,15 +348,50 @@ draw_ground :: proc(i: int) {
 	draw_world_line({c.x - 0.3 + wave, -0.06, c.z - 0.15}, {c.x + 0.05 + wave, -0.06, c.z - 0.15}, RIPPLE)
 	draw_world_line({c.x - 0.05 - wave, -0.06, c.z + 0.2}, {c.x + 0.3 - wave, -0.06, c.z + 0.2}, WATER_LINE)
 	if t != .Bridge {return}
-	// The river runs north to south here when there is water above or below: then the bridge spans east to west.
-	x, z := i % game.GRID_W, i / game.GRID_W
-	wet :: proc(x, z: int) -> bool {return game.on_board(x, z) && game.at(&state, x, z) != .Grass && game.at(&state, x, z) != .Tree}
-	ew := wet(x, z - 1) || wet(x, z + 1)
-	deg: f32 = 90 if ew else 0
+	deg: f32 = 90 if game.spans_east_west(&state, i) else 0
 	draw_box(turned_box(c, -0.02, TILE_H, -0.34, -0.5, 0.34, 0.5, deg), WOOD_FILL, 1, WOOD_LINE)
 	for side in ([2]f32{-0.34, 0.28}) {
 		draw_box(turned_box(c, TILE_H, TILE_H + 0.1, side, -0.5, side + 0.06, 0.5, deg), WOOD_FILL, 1, WOOD_LINE)
 	}
+}
+
+// A road on a tile: a hub, and an arm out to each side where the road goes on (to more road, or onto a
+// bridge the way it spans), with a dashed middle line; Poips!' pipes, flat.
+ROAD_HALF :: 0.24
+
+draw_road :: proc(i: int) {
+	c := cell_centre(i)
+	y: f32 = TILE_H + 0.005
+	arms: [4]bool
+	n := 0
+	for d in 0 ..< 4 {
+		j := game.road_step(&state, i, d)
+		if j >= 0 && (state.cells[j] == .Road || state.cells[j] == .Bridge) {
+			arms[d] = true
+			n += 1
+		}
+	}
+	hub := [4]V3{{c.x - ROAD_HALF, y, c.z - ROAD_HALF}, {c.x + ROAD_HALF, y, c.z - ROAD_HALF}, {c.x + ROAD_HALF, y, c.z + ROAD_HALF}, {c.x - ROAD_HALF, y, c.z + ROAD_HALF}}
+	fill_world_poly(hub[:], ROAD_FILL, 1, ROAD_FILL)
+	for d in 0 ..< 4 {
+		if !arms[d] {continue}
+		dx, dz := f32(game.DX[d]), f32(game.DZ[d])
+		// The arm: across the road's width, from the hub's edge to the tile's edge.
+		px, pz := -dz, dx // across
+		a := V3{c.x + dx * ROAD_HALF, y, c.z + dz * ROAD_HALF}
+		b := V3{c.x + dx * 0.5, y, c.z + dz * 0.5}
+		q := [4]V3{a + {px, 0, pz} * ROAD_HALF, b + {px, 0, pz} * ROAD_HALF, b - {px, 0, pz} * ROAD_HALF, a - {px, 0, pz} * ROAD_HALF}
+		fill_world_poly(q[:], ROAD_FILL, 1, ROAD_FILL)
+		draw_world_line(q[0], q[1], ROAD_EDGE)
+		draw_world_line(q[2], q[3], ROAD_EDGE)
+		draw_world_line({c.x + dx * 0.12, y, c.z + dz * 0.12}, {c.x + dx * 0.36, y, c.z + dz * 0.36}, ROAD_MARK)
+	}
+	// The hub's sides with no arm are road edges.
+	for d in 0 ..< 4 {
+		if arms[d] {continue}
+		draw_world_line(hub[d], hub[(d + 1) % 4], ROAD_EDGE)
+	}
+	if n == 0 {draw_world_line({c.x - 0.1, y, c.z}, {c.x + 0.1, y, c.z}, ROAD_MARK)}
 }
 
 // A tree: a trunk and three tiers of leaves, narrowing upward.

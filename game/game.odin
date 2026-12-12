@@ -1,5 +1,5 @@
 // Rules and state for Tank on a Grid: a tank on a map (GRID_W by GRID_H cells) of grass, trees and rivers,
-// spending movement points (MP) each turn to drive, turn its hull, aim its turret (apart from the hull) and
+// spending movement points (MP) each turn to drive, turn its hull (the turret turns with it), aim its turret and
 // fire, which knocks trees down. No JS here; the browser layer in
 // src/web draws it in wireframe 3D (Poips!' look) and routes input.
 package game
@@ -18,12 +18,13 @@ DZ := [4]int{-1, 0, 1, 0}
 DIR_NAMES := [4]string{"north", "east", "south", "west"}
 
 // What a cell of the map holds. Trees and water stop the tank; a shell knocks a tree down and flies over
-// water. Bridges cross the rivers.
+// water. Bridges cross the rivers, and roads join the bridges.
 Terrain :: enum u8 {
 	Grass,
 	Tree,
 	Water,
 	Bridge,
+	Road,
 }
 
 MAP_CELLS :: GRID_W * GRID_H
@@ -69,7 +70,7 @@ Sound :: enum u8 {
 Tank :: struct {
 	x, z:   int,
 	hull:   int, // the way the hull faces; forward is this way
-	turret: int, // the way the gun points, in the world: neither driving nor turning the hull moves it
+	turret: int, // the way the gun points, in the world: driving does not move it; turning the hull turns it along
 }
 
 NOTE_SECS :: 3.0
@@ -79,6 +80,7 @@ TURN_SPEED :: 720.0 // degrees a second, in the picture
 Game :: struct {
 	phase:      Phase,
 	cells:      [MAP_CELLS]Terrain,
+	bridge_ew:  [MAP_CELLS]bool, // a bridge's span: true east to west, false north to south
 	rng:        u64,
 	tank:       Tank,
 	turn:       int, // the turn now, from 1
@@ -158,9 +160,13 @@ below :: proc(g: ^Game, n: int) -> int {
 // Two rivers, one wandering north to south and one west to east, each with bridges every so often; then
 // woods (clumps grown from a few seeds) and scattered trees on the grass.
 make_map :: proc(g: ^Game) {
-	for i in 0 ..< MAP_CELLS {g.cells[i] = .Grass}
+	for i in 0 ..< MAP_CELLS {
+		g.cells[i] = .Grass
+		g.bridge_ew[i] = false
+	}
 	river(g, true)
 	river(g, false)
+	lengthen_bridges(g)
 	for _ in 0 ..< 7 + below(g, 4) {
 		x, z := below(g, GRID_W), below(g, GRID_H)
 		for _ in 0 ..< 14 + below(g, 20) {
@@ -174,6 +180,193 @@ make_map :: proc(g: ^Game) {
 		if g.cells[i] == .Grass && below(g, 100) < 4 {g.cells[i] = .Tree}
 	}
 	join_land(g)
+	lay_roads(g)
+	// No tree next to a bridge (the user, December 12, 2026), corners included.
+	for i in 0 ..< MAP_CELLS {
+		if g.cells[i] != .Bridge {continue}
+		for dz in -1 ..= 1 do for dx in -1 ..= 1 {
+			x, z := i % GRID_W + dx, i / GRID_W + dz
+			if on_board(x, z) && at(g, x, z) == .Tree {set(g, x, z, .Grass)}
+		}
+	}
+}
+
+// --- Roads -----------------------------------------------------------------------------------
+
+land :: proc(t: Terrain) -> bool {return t != .Water && t != .Bridge}
+
+// The way a bridge spans: true east to west, false north to south.
+spans_east_west :: proc(g: ^Game, i: int) -> bool {return g.bridge_ew[i]}
+
+// Can a road go from cell i the way d? Not into water or off the map, and on or off a bridge only the way
+// it spans.
+road_step :: proc(g: ^Game, i, d: int) -> int {
+	x, z := i % GRID_W + DX[d], i / GRID_W + DZ[d]
+	if !on_board(x, z) {return -1}
+	j := z * GRID_W + x
+	if g.cells[j] == .Water {return -1}
+	along_ew := d == 1 || d == 3
+	if g.cells[i] == .Bridge && spans_east_west(g, i) != along_ew {return -1}
+	if g.cells[j] == .Bridge && spans_east_west(g, j) != along_ew {return -1}
+	return j
+}
+
+// Scratch for the road search (too big for the wasm stack).
+@(private)
+road_cost: [MAP_CELLS * 4]int
+@(private)
+road_prev: [MAP_CELLS * 4]int
+@(private)
+road_heap: [MAP_CELLS * 16][2]int // (cost, state)
+@(private)
+in_net: [MAP_CELLS]bool
+
+// Roads: every bridge's ends get road, the ends are joined into one network by the cheapest paths (a
+// step costs 2, a bend 3 more, cutting through a tree 1 more, so roads run straight and skirt woods), and
+// an end the network leaves hanging runs on straight away from its bridge to the map's edge.
+lay_roads :: proc(g: ^Game) {
+	is_target: [MAP_CELLS]bool
+	targets := 0
+	for i in 0 ..< MAP_CELLS {
+		in_net[i] = false
+		if g.cells[i] != .Bridge {continue}
+		for d in 0 ..< 4 {
+			j := road_step(g, i, d)
+			if j >= 0 && land(g.cells[j]) && !is_target[j] {
+				is_target[j] = true
+				targets += 1
+			}
+		}
+	}
+	if targets == 0 {return}
+	// Start the network at the first end, with its bridge.
+	for i in 0 ..< MAP_CELLS {
+		if is_target[i] {
+			add_to_net(g, i)
+			break
+		}
+	}
+	for {
+		left := false
+		for i in 0 ..< MAP_CELLS {if is_target[i] && !in_net[i] {left = true}}
+		if !left {break}
+		if !road_to_net(g, &is_target) {break}
+	}
+	// Ends left hanging run straight on to the map's edge.
+	for i in 0 ..< MAP_CELLS {
+		if !is_target[i] {continue}
+		for d in 0 ..< 4 {
+			b := road_step(g, i, d)
+			if b < 0 || g.cells[b] != .Bridge {continue}
+			away := (d + 2) % 4
+			linked := false
+			for e in 0 ..< 4 {
+				if e == d {continue}
+				j := road_step(g, i, e)
+				if j >= 0 && (g.cells[j] == .Road || g.cells[j] == .Bridge) {linked = true}
+			}
+			if linked {continue}
+			for j := road_step(g, i, away); j >= 0 && land(g.cells[j]); j = road_step(g, j, away) {
+				g.cells[j] = .Road
+			}
+		}
+	}
+}
+
+// Puts a road end in the network, and the bridge it leads onto, and the bridge's other ends.
+add_to_net :: proc(g: ^Game, start: int) {
+	stack: [MAP_CELLS]int
+	stack[0] = start
+	top := 1
+	in_net[start] = true
+	if land(g.cells[start]) {g.cells[start] = .Road}
+	for top > 0 {
+		top -= 1
+		i := stack[top]
+		for d in 0 ..< 4 {
+			j := road_step(g, i, d)
+			if j < 0 || in_net[j] {continue}
+			// From a road end onto its bridge, along a bridge, and off a bridge onto its far end.
+			if g.cells[i] != .Bridge && g.cells[j] != .Bridge {continue}
+			in_net[j] = true
+			if land(g.cells[j]) {g.cells[j] = .Road}
+			stack[top] = j
+			top += 1
+		}
+	}
+}
+
+// The cheapest road from the network to a bridge end not yet in it (Dijkstra over cell and heading).
+road_to_net :: proc(g: ^Game, is_target: ^[MAP_CELLS]bool) -> bool {
+	n := 0
+	push :: proc(n: ^int, cost, st: int) {
+		k := n^
+		if k >= len(road_heap) {return}
+		road_heap[k] = {cost, st}
+		n^ += 1
+		for k > 0 {
+			p := (k - 1) / 2
+			if road_heap[p][0] <= road_heap[k][0] {break}
+			road_heap[p], road_heap[k] = road_heap[k], road_heap[p]
+			k = p
+		}
+	}
+	pop :: proc(n: ^int) -> [2]int {
+		top := road_heap[0]
+		n^ -= 1
+		road_heap[0] = road_heap[n^]
+		k := 0
+		for {
+			l, r, m := 2 * k + 1, 2 * k + 2, k
+			if l < n^ && road_heap[l][0] < road_heap[m][0] {m = l}
+			if r < n^ && road_heap[r][0] < road_heap[m][0] {m = r}
+			if m == k {break}
+			road_heap[m], road_heap[k] = road_heap[k], road_heap[m]
+			k = m
+		}
+		return top
+	}
+	for st in 0 ..< MAP_CELLS * 4 {
+		road_cost[st] = max(int)
+		road_prev[st] = -1
+	}
+	for i in 0 ..< MAP_CELLS {
+		if !in_net[i] {continue}
+		for d in 0 ..< 4 {
+			road_cost[i * 4 + d] = 0
+			push(&n, 0, i * 4 + d)
+		}
+	}
+	for n > 0 {
+		top := pop(&n)
+		cost, st := top[0], top[1]
+		if cost > road_cost[st] {continue}
+		i, heading := st / 4, st % 4
+		if is_target[i] && !in_net[i] {
+			// Lay the road back to the network, then take in this end's bridge.
+			for s := st; s >= 0 && !in_net[s / 4]; s = road_prev[s] {
+				if land(g.cells[s / 4]) {g.cells[s / 4] = .Road}
+				in_net[s / 4] = true
+			}
+			in_net[i] = false
+			add_to_net(g, i)
+			return true
+		}
+		for d in 0 ..< 4 {
+			j := road_step(g, i, d)
+			if j < 0 {continue}
+			// Not across a bridge that is not in the network yet: a road reaches a bridge at its end.
+			if g.cells[j] == .Bridge && !in_net[j] {continue}
+			c := cost + 2 + (3 if d != heading else 0) + (1 if g.cells[j] == .Tree else 0)
+			ns := j * 4 + d
+			if c < road_cost[ns] {
+				road_cost[ns] = c
+				road_prev[ns] = st
+				push(&n, c, ns)
+			}
+		}
+	}
+	return false
 }
 
 // Labels the land (anything but water) into pieces joined edge to edge; returns how many, and the biggest.
@@ -205,45 +398,75 @@ land_pieces :: proc(g: ^Game, label: ^[MAP_CELLS]int) -> (n, biggest: int) {
 	return
 }
 
-// A river's bends can cut off a pocket of land. Each pocket gets a bridge (the fewest water cells) to the
-// biggest piece of land, so the whole map can be reached.
+// Where the second river runs by a bridge of the first, the bridge would end in water. It goes on over
+// the water, the way it spans, if land is at most 3 cells on; if not (another bridge, the edge, a long
+// stretch along the river) it is taken away, and join_land bridges whatever that cuts off.
+lengthen_bridges :: proc(g: ^Game) {
+	// Only the rivers' own bridges: cells added here are not looked at again.
+	original: [MAP_CELLS]bool
+	for i in 0 ..< MAP_CELLS {original[i] = g.cells[i] == .Bridge}
+	for i in 0 ..< MAP_CELLS {
+		if !original[i] {continue}
+		ew := g.bridge_ew[i]
+		dirs := [2]int{1, 3} if ew else [2]int{0, 2}
+		reach: [2]int // water cells to cross each way, or -1 when land is not that near
+		for d, n in dirs {
+			x, z := i % GRID_W + DX[d], i / GRID_W + DZ[d]
+			k := 0
+			for on_board(x, z) && at(g, x, z) == .Water && k <= 3 {
+				x, z = x + DX[d], z + DZ[d]
+				k += 1
+			}
+			reach[n] = k if k <= 3 && on_board(x, z) && land(at(g, x, z)) else -1
+		}
+		if reach[0] < 0 || reach[1] < 0 {
+			g.cells[i] = .Water
+			continue
+		}
+		for d, n in dirs {
+			x, z := i % GRID_W + DX[d], i / GRID_W + DZ[d]
+			for _ in 0 ..< reach[n] {
+				set(g, x, z, .Bridge)
+				g.bridge_ew[z * GRID_W + x] = ew
+				x, z = x + DX[d], z + DZ[d]
+			}
+		}
+	}
+}
+
+// A river's bends can cut off a pocket of land. Each pocket gets a straight bridge (the shortest, at most
+// 6 cells of water) to the biggest piece of land; a pocket with none is lost to the river.
 join_land :: proc(g: ^Game) {
 	label: [MAP_CELLS]int
 	for _ in 0 ..< 64 {
 		n, main := land_pieces(g, &label)
 		if n <= 1 {return}
 		piece := 1 if main == 0 else 0
-		// Breadth first from the pocket through water until the main land.
-		from: [MAP_CELLS]int
-		queue: [MAP_CELLS]int
-		head, tail := 0, 0
+		best, best_d, best_len := -1, 0, 7
 		for i in 0 ..< MAP_CELLS {
-			from[i] = -2
-			if label[i] == piece {
-				from[i] = -1
-				queue[tail] = i
-				tail += 1
-			}
-		}
-		found := -1
-		search: for head < tail {
-			i := queue[head]
-			head += 1
+			if label[i] != piece {continue}
 			for d in 0 ..< 4 {
 				x, z := i % GRID_W + DX[d], i / GRID_W + DZ[d]
-				j := z * GRID_W + x
-				if !on_board(x, z) || from[j] != -2 {continue}
-				if label[j] == main {
-					found = i
-					break search
+				k := 0
+				for on_board(x, z) && at(g, x, z) == .Water && k < best_len {
+					x, z = x + DX[d], z + DZ[d]
+					k += 1
 				}
-				if g.cells[j] != .Water {continue}
-				from[j] = i
-				queue[tail] = j
-				tail += 1
+				if k > 0 && k < best_len && on_board(x, z) && label[z * GRID_W + x] == main && at(g, x, z) != .Bridge {
+					best, best_d, best_len = i, d, k
+				}
 			}
 		}
-		for i := found; i >= 0 && g.cells[i] == .Water; i = from[i] {g.cells[i] = .Bridge}
+		if best < 0 {
+			for i in 0 ..< MAP_CELLS {if label[i] == piece {g.cells[i] = .Water}}
+			continue
+		}
+		x, z := best % GRID_W + DX[best_d], best / GRID_W + DZ[best_d]
+		for _ in 0 ..< best_len {
+			set(g, x, z, .Bridge)
+			g.bridge_ew[z * GRID_W + x] = best_d == 1 || best_d == 3
+			x, z = x + DX[best_d], z + DZ[best_d]
+		}
 	}
 }
 
@@ -261,7 +484,10 @@ river :: proc(g: ^Game, down: bool) {
 			x, z := side, step
 			if !down {x, z = step, side}
 			if !on_board(x, z) {return}
-			if bridge {set(g, x, z, .Bridge)} else if at(g, x, z) != .Bridge {set(g, x, z, .Water)}
+			if bridge {
+				set(g, x, z, .Bridge)
+				g.bridge_ew[z * GRID_W + x] = down // over a river running north to south, a bridge spans east to west
+			} else if at(g, x, z) != .Bridge {set(g, x, z, .Water)}
 		}
 		lay(g, down, step, side, bridge)
 		// Drift: keep going the way it was going most of the time, sometimes start or stop.
@@ -291,7 +517,7 @@ place_tank :: proc(g: ^Game) {
 	}
 }
 
-passable :: proc(t: Terrain) -> bool {return t == .Grass || t == .Bridge}
+passable :: proc(t: Terrain) -> bool {return t == .Grass || t == .Bridge || t == .Road}
 
 sound :: proc(g: ^Game, s: Sound) {
 	if g.n_sounds < len(g.sounds) {
@@ -397,9 +623,12 @@ drive :: proc(g: ^Game, backward: bool) {
 	spend(g)
 }
 
-// A quarter turn of the hull in place, for 1 MP. The turret keeps pointing where it was.
+// A quarter turn of the hull in place, for 1 MP. The turret turns with it, the same quarter, at no extra
+// cost (the user, December 12, 2026), so it keeps its aim relative to the hull.
 turn_hull :: proc(g: ^Game, clockwise: bool) {
-	g.tank.hull = (g.tank.hull + (1 if clockwise else 3)) % 4
+	turn := 1 if clockwise else 3
+	g.tank.hull = (g.tank.hull + turn) % 4
+	g.tank.turret = (g.tank.turret + turn) % 4
 	sound(g, .Hull)
 	spend(g)
 }
