@@ -29,6 +29,9 @@ Working name, chosen by the agent.
 - December 12, 2026: "it doesn't make sense to have a tree adjacent to a bridge." No tree in the 8 cells
   around any bridge cell.
 - December 12, 2026: "i think it would be good to add roads." Roads join the bridges (see below).
+- December 12, 2026: road driving costs less MP than grass ("Yes, cheaper"). A cell driven from road or
+  bridge onto road or bridge costs half an MP (the half is the agent's choice). MP are counted in halves;
+  with half an MP left only a road move fits (or Space). The HUD shows half pips and "MP 2.5".
 
 ## Provisional choices (the agent's, December 12, 2026; confirm with the user)
 
@@ -44,7 +47,7 @@ Working name, chosen by the agent.
 - Roads: every bridge end on land is road, and the ends are joined into one network by the cheapest paths
   (a step 2, a bend 3 more, through a tree 1 more), so roads run straight, bend seldom and skirt woods; a
   road gets on and off a bridge only the way it spans. An end the network leaves hanging runs straight on
-  to the map's edge. Roads clear the trees they cross. On roads the tank drives as on grass (no MP saving).
+  to the map's edge. Roads clear the trees they cross.
 - Trees and water stop the tank (free, with a note); bridges and roads carry it.
 - Firing (F, 1 MP like every action): a shell flies the way the turret points, up to 8 cells, over grass,
   water and bridges, and knocks down the first tree it meets (the cell becomes grass). The map's edge stops

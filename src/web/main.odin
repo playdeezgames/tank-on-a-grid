@@ -156,6 +156,30 @@ qa_advance :: proc "c" (secs: f32) {
 	free_all(context.temp_allocator)
 }
 
+// QA: puts the tank on the road cell nearest it, facing along the road; returns the cell, -1 none.
+@(export)
+qa_to_road :: proc "c" () -> i32 {
+	context = ctx
+	g := &state
+	best, best_d := -1, max(int)
+	for i in 0 ..< game.MAP_CELLS {
+		if g.cells[i] != .Road {continue}
+		dx, dz := i % game.GRID_W - g.tank.x, i / game.GRID_W - g.tank.z
+		if d := dx * dx + dz * dz; d < best_d {best, best_d = i, d}
+	}
+	if best < 0 {return -1}
+	g.tank.x, g.tank.z = best % game.GRID_W, best / game.GRID_W
+	for d in 0 ..< 4 {
+		j := game.road_step(g, best, d)
+		if j >= 0 && game.road_like(g.cells[j]) {
+			g.tank.hull, g.tank.turret = d, d
+			break
+		}
+	}
+	game.snap(g)
+	return i32(best)
+}
+
 tick :: proc(dt: f32) {
 	anim += dt
 	flash_t = max(0, flash_t - dt)
@@ -593,13 +617,20 @@ draw_hud :: proc() {
 	band(STRIP_Y - 12, H)
 	draw_text(4, 9, fmt.tprintf("TURN %d", g.turn), TEXT, 1, false)
 	// The MP left this turn as pips, then the count.
+	// A pip an MP: full, half (the left half filled) or empty.
 	for k in 0 ..< game.MP_PER_TURN {
 		x := f32(52 + k * 8)
+		halves := clamp(g.mp - k * game.HALVES, 0, game.HALVES)
 		pts := [8]f32{x, 3, x + 6, 3, x + 6, 9, x, 9}
-		full := k < g.mp
-		poly(&pts[0], 4, AMBER, 0.9 if full else 0, AMBER if full else FLOOR_LINE, false)
+		poly(&pts[0], 4, AMBER, 0.9 if halves == game.HALVES else 0, AMBER if halves > 0 else FLOOR_LINE, false)
+		if halves == 1 {
+			left := [8]f32{x, 3, x + 3, 3, x + 3, 9, x, 9}
+			poly(&left[0], 4, AMBER, 0.9, AMBER, false)
+		}
 	}
-	draw_text(f32(54 + game.MP_PER_TURN * 8), 9, fmt.tprintf("MP %d", g.mp), AMBER, 1, false)
+	mp := g.mp / game.HALVES
+	mp_text := fmt.tprintf("MP %d.5", mp) if g.mp % game.HALVES != 0 else fmt.tprintf("MP %d", mp)
+	draw_text(f32(54 + game.MP_PER_TURN * 8), 9, mp_text, AMBER, 1, false)
 	draw_text(W / 2, 9, fmt.tprintf("HULL %s", game.DIR_NAMES[g.tank.hull]), CYAN, 1, true)
 	draw_text(W - 4, 9, fmt.tprintf("TURRET %s", game.DIR_NAMES[g.tank.turret]), MAGENTA, 1, false)
 	draw_text(W / 2, STRIP_Y - 4, game.status(g), DIM, 1, true)
@@ -668,7 +699,7 @@ draw_key_panels :: proc() {
 draw_title :: proc() {
 	panel(26, 30, W - 26, 172)
 	draw_text(W / 2, 54, "TANK ON A GRID", AMBER, 2, true)
-	draw_text(W / 2, 70, fmt.tprintf("%d MP a turn. Every action costs 1 MP.", game.MP_PER_TURN), TEXT, 1, true)
+	draw_text(W / 2, 70, fmt.tprintf("%d MP a turn. Every action 1 MP; road moves 1/2.", game.MP_PER_TURN), TEXT, 1, true)
 	draw_text(W / 2, 84, "Up and Down drive  Left and Right turn the hull", DIM, 1, true)
 	draw_text(W / 2, 94, "Q and E turn the turret  IJKL point it", DIM, 1, true)
 	draw_text(W / 2, 104, "F fires: a shell knocks a tree down", DIM, 1, true)

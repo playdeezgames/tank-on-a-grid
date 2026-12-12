@@ -9,8 +9,12 @@ GRID_H :: 32
 
 // MP the tank has each turn. Every action costs 1 MP (the user, December 12, 2026): a quarter turn of the
 // hull, a cell forward, a cell back, or pointing the turret any way at all.
+// MP are counted in halves: a cell driven along a road (from road or bridge onto road or bridge) costs half
+// an MP (the user, December 12, 2026: road driving cheaper than grass).
 MP_PER_TURN :: 3
-MP_COST :: 1
+HALVES :: 2 // halves in an MP
+COST :: HALVES // an action: 1 MP
+ROAD_COST :: 1 // a cell along a road: half an MP
 
 // Directions: 0 north (up the screen; the camera looks north), 1 east, 2 south, 3 west.
 DX := [4]int{0, 1, 0, -1}
@@ -84,7 +88,7 @@ Game :: struct {
 	rng:        u64,
 	tank:       Tank,
 	turn:       int, // the turn now, from 1
-	mp:         int, // MP left this turn
+	mp:         int, // MP left this turn, in halves (see HALVES)
 	new_armed:  bool,
 	note:       string,
 	note_t:     f32,
@@ -118,7 +122,7 @@ reset :: proc(g: ^Game) {
 	make_map(g)
 	g.tank = {x = GRID_W / 2, z = GRID_H / 2}
 	place_tank(g)
-	g.turn, g.mp = 1, MP_PER_TURN
+	g.turn, g.mp = 1, MP_PER_TURN * HALVES
 	g.shot_live, g.felled, g.burst_t = false, -1, 0
 	g.new_armed = false
 	g.note, g.note_t = "", 0
@@ -537,7 +541,12 @@ say :: proc(g: ^Game, s: string) {
 }
 
 // Has this turn moved anything yet, or any turn before it?
-moved :: proc(g: ^Game) -> bool {return g.turn > 1 || g.mp < MP_PER_TURN}
+moved :: proc(g: ^Game) -> bool {return g.turn > 1 || g.mp < MP_PER_TURN * HALVES}
+
+// The MP left this turn, as a number of MP (2.5 is two and a half).
+mp_left :: proc(g: ^Game) -> f32 {return f32(g.mp) / HALVES}
+
+road_like :: proc(t: Terrain) -> bool {return t == .Road || t == .Bridge}
 
 press :: proc(g: ^Game, cmd: Command) {
 	if g.phase == .Title {
@@ -585,21 +594,30 @@ press :: proc(g: ^Game, cmd: Command) {
 	}
 }
 
-// Takes the cost of an action; the turn ends by itself when the MP are gone.
-spend :: proc(g: ^Game) {
-	g.mp -= MP_COST
+// Is there MP enough for cost (in halves)? With half an MP left, only a road move fits.
+afford :: proc(g: ^Game, cost: int) -> bool {
+	if g.mp >= cost {return true}
+	sound(g, .Bump)
+	say(g, "Half an MP left: a road move, or Space.")
+	return false
+}
+
+// Takes the cost of an action (in halves); the turn ends by itself when the MP are gone.
+spend :: proc(g: ^Game, cost := COST) {
+	g.mp -= cost
 	if g.mp <= 0 {end_turn(g)}
 }
 
 // The next turn, with full MP. Ending early throws away what was left.
 end_turn :: proc(g: ^Game) {
 	g.turn += 1
-	g.mp = MP_PER_TURN
+	g.mp = MP_PER_TURN * HALVES
 	sound(g, .Turn_Over)
 }
 
-// One cell forward (the way the hull faces) or back, for 1 MP. The hull and turret keep their ways. The
-// map's edge stops the tank, and a stop costs nothing.
+// One cell forward (the way the hull faces) or back, for 1 MP, or half an MP along a road (from road or
+// bridge to road or bridge). The hull and turret keep their ways. The map's edge stops the tank, and a
+// stop costs nothing.
 drive :: proc(g: ^Game, backward: bool) {
 	d := (g.tank.hull + 2) % 4 if backward else g.tank.hull
 	x, z := g.tank.x + DX[d], g.tank.z + DZ[d]
@@ -618,14 +636,17 @@ drive :: proc(g: ^Game, backward: bool) {
 		say(g, "The river. Cross at a bridge.")
 		return
 	}
+	cost := ROAD_COST if road_like(at(g, g.tank.x, g.tank.z)) && road_like(at(g, x, z)) else COST
+	if !afford(g, cost) {return}
 	g.tank.x, g.tank.z = x, z
 	sound(g, .Drive)
-	spend(g)
+	spend(g, cost)
 }
 
 // A quarter turn of the hull in place, for 1 MP. The turret turns with it, the same quarter, at no extra
 // cost (the user, December 12, 2026), so it keeps its aim relative to the hull.
 turn_hull :: proc(g: ^Game, clockwise: bool) {
+	if !afford(g, COST) {return}
 	turn := 1 if clockwise else 3
 	g.tank.hull = (g.tank.hull + turn) % 4
 	g.tank.turret = (g.tank.turret + turn) % 4
@@ -640,6 +661,7 @@ aim :: proc(g: ^Game, d: int) {
 		say(g, "The turret already points that way.")
 		return
 	}
+	if !afford(g, COST) {return}
 	g.tank.turret = d
 	sound(g, .Turret)
 	spend(g)
@@ -648,6 +670,7 @@ aim :: proc(g: ^Game, d: int) {
 // One shell the way the turret points, for 1 MP. It flies up to SHOT_RANGE cells, over grass, water and
 // bridges, and knocks down the first tree it meets; the map's edge stops it.
 fire :: proc(g: ^Game) {
+	if !afford(g, COST) {return}
 	d := g.tank.turret
 	n := 0
 	g.felled = -1
@@ -743,5 +766,5 @@ update :: proc(g: ^Game, dt: f32) {
 status :: proc(g: ^Game) -> string {
 	if g.note_t > 0 {return g.note}
 	if g.new_armed {return "Press N again to start over."}
-	return "Every action costs 1 MP. F fires."
+	return "Every action costs 1 MP; road driving 1/2."
 }

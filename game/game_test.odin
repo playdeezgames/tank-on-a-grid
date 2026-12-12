@@ -28,7 +28,7 @@ starts_in_the_middle_facing_north :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.phase, Phase.Play)
 	testing.expect_value(t, g.tank.z, z)
 	testing.expect_value(t, g.turn, 1)
-	testing.expect_value(t, g.mp, MP_PER_TURN)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN))
 }
 
 @(test)
@@ -46,7 +46,7 @@ hull_turns_in_place_and_takes_the_turret :: proc(t: ^testing.T) {
 	g := playing()
 	press(&g, .Hull_Right) // the turret turns with the hull, for the one MP
 	testing.expect_value(t, g.tank, Tank{x = MID_X, z = MID_Z, hull = 1, turret = 1})
-	testing.expect_value(t, g.mp, MP_PER_TURN - 1)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN - 1))
 	press(&g, .Forward) // forward is now east; driving leaves the turret be
 	testing.expect_value(t, g.tank, Tank{x = MID_X + 1, z = MID_Z, hull = 1, turret = 1})
 	press(&g, .Aim_South) // the turret off to the hull's right
@@ -62,7 +62,7 @@ every_action_costs_one_mp :: proc(t: ^testing.T) {
 	for cmd in cmds {
 		g := playing()
 		press(&g, cmd)
-		testing.expect_value(t, g.mp, MP_PER_TURN - 1)
+		testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN - 1))
 	}
 }
 
@@ -71,9 +71,9 @@ turret_points_any_way_for_one_mp :: proc(t: ^testing.T) {
 	g := playing()
 	press(&g, .Aim_South) // a half turn, one MP
 	testing.expect_value(t, g.tank.turret, 2)
-	testing.expect_value(t, g.mp, MP_PER_TURN - 1)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN - 1))
 	press(&g, .Aim_South) // already there: free
-	testing.expect_value(t, g.mp, MP_PER_TURN - 1)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN - 1))
 	press(&g, .Turret_Left)
 	testing.expect_value(t, g.tank.turret, 1)
 	testing.expect_value(t, g.tank.hull, 0)
@@ -84,11 +84,11 @@ turn_ends_when_mp_run_out_or_on_request :: proc(t: ^testing.T) {
 	g := playing()
 	for _ in 0 ..< MP_PER_TURN {press(&g, .Hull_Right)}
 	testing.expect_value(t, g.turn, 2)
-	testing.expect_value(t, g.mp, MP_PER_TURN)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN))
 	press(&g, .Forward)
 	press(&g, .End_Turn) // the MP left are lost
 	testing.expect_value(t, g.turn, 3)
-	testing.expect_value(t, g.mp, MP_PER_TURN)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN))
 }
 
 @(test)
@@ -97,7 +97,7 @@ edge_stops_the_tank_for_free :: proc(t: ^testing.T) {
 	for _ in 0 ..< GRID_H {press(&g, .Forward)}
 	testing.expect_value(t, g.tank.z, 0)
 	spent := MID_Z // cells driven
-	testing.expect_value(t, (g.turn - 1) * MP_PER_TURN + (MP_PER_TURN - g.mp), spent)
+	testing.expect_value(t, f32((g.turn - 1) * MP_PER_TURN + MP_PER_TURN) - mp_left(&g), f32(spent))
 }
 
 @(test)
@@ -112,9 +112,9 @@ clicks_drive_turn_and_aim :: proc(t: ^testing.T) {
 	click(&g, MID_X, GRID_H - 1, true) // aim south: one MP however far round
 	testing.expect_value(t, g.tank.turret, 2)
 	testing.expect_value(t, g.turn, 2)
-	testing.expect_value(t, g.mp, MP_PER_TURN - 1)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN - 1))
 	click(&g, MID_X, MID_Z, false) // its own cell: nothing
-	testing.expect_value(t, g.mp, MP_PER_TURN - 1)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN - 1))
 }
 
 @(test)
@@ -126,7 +126,7 @@ new_needs_two_presses_once_moved :: proc(t: ^testing.T) {
 	press(&g, .New) // a new map
 	testing.expect_value(t, g.phase, Phase.Title)
 	testing.expect_value(t, g.turn, 1)
-	testing.expect_value(t, g.mp, MP_PER_TURN)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN))
 	testing.expect(t, passable(at(&g, g.tank.x, g.tank.z)), "the tank starts on land")
 }
 
@@ -191,7 +191,7 @@ trees_and_water_stop_the_tank_for_free :: proc(t: ^testing.T) {
 	set(&g, MID_X, MID_Z - 1, .Water)
 	press(&g, .Forward)
 	testing.expect_value(t, g.tank.z, MID_Z)
-	testing.expect_value(t, g.mp, MP_PER_TURN)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN))
 	set(&g, MID_X, MID_Z - 1, .Bridge)
 	press(&g, .Forward)
 	testing.expect_value(t, g.tank.z, MID_Z - 1)
@@ -205,7 +205,7 @@ a_shell_fells_the_first_tree_over_water :: proc(t: ^testing.T) {
 	set(&g, MID_X + 4, MID_Z, .Tree)
 	press(&g, .Fire) // north: open grass, nothing to hit
 	testing.expect_value(t, g.felled, -1)
-	testing.expect_value(t, g.mp, MP_PER_TURN - 1)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN - 1))
 	press(&g, .Aim_East)
 	press(&g, .Fire)
 	testing.expect_value(t, at(&g, MID_X + 3, MID_Z), Terrain.Grass)
@@ -275,4 +275,34 @@ roads_reach_every_bridge_and_no_tree_stands_by_one :: proc(t: ^testing.T) {
 		}
 		testing.expectf(t, pieces == 1, "seed %d: the roads in %d pieces", seed, pieces)
 	}
+}
+
+@(test)
+road_driving_costs_half_an_mp :: proc(t: ^testing.T) {
+	g := playing()
+	for z in 0 ..< GRID_H {set(&g, MID_X, z, .Road)}
+	set(&g, MID_X, MID_Z - 2, .Bridge)
+	press(&g, .Forward) // road to road
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN) - 0.5)
+	press(&g, .Forward) // road onto a bridge
+	press(&g, .Forward) // off it onto road
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN) - 1.5)
+	press(&g, .Hull_Right) // anything else, 1 MP: half left
+	testing.expect_value(t, mp_left(&g), f32(0.5))
+	press(&g, .Fire) // not enough
+	testing.expect_value(t, mp_left(&g), f32(0.5))
+	press(&g, .Hull_Left) // not enough either
+	testing.expect_value(t, g.tank.hull, 1)
+	g.tank.hull = 0
+	press(&g, .Backward) // a road move fits, and ends the turn
+	testing.expect_value(t, g.turn, 2)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN))
+	// Off the road onto grass: a full MP.
+	g.tank.hull = 1
+	press(&g, .Forward)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN - 1))
+	// Grass onto road: a full MP too.
+	g.tank.hull = 3
+	press(&g, .Forward)
+	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN - 2))
 }
