@@ -14,12 +14,13 @@ Working name, chosen by the agent.
   'movement points' per turn. a turn is 1 MP, move forward is 1MP, move backwards is 1 MP. turning the
   turret to any direction is 1 MP." A quarter turn of the hull in place, a cell forward or a cell back
   each cost 1 MP; pointing the turret any way (even a half turn) costs 1 MP.
+- December 12, 2026: 3 MP a turn ("Keep 3").
 
 ## Provisional choices (the agent's, December 12, 2026; confirm with the user)
 
 - An 8 by 6 board (Poips!' small size; at 12 by 9 the tank was too small to read). The tank starts in the
   middle, hull and turret north. No walls, enemies, firing or goal yet.
-- 3 MP each turn. The turn ends when they run out, or early with Space (what is left is lost). A turn of
+- The turn ends when they run out, or early with Space (what is left is lost). A turn of
   the hull is a quarter. Already pointing the turret where asked, and the board's edge, cost nothing.
 - Four directions for the turret, as the grid.
 - Look: Poips!' camera (fixed, from the south, pitched 74 degrees), table and floor grid, dark green palette,
