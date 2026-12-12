@@ -32,6 +32,9 @@ Working name, chosen by the agent.
 - December 12, 2026: road driving costs less MP than grass ("Yes, cheaper"). A cell driven from road or
   bridge onto road or bridge costs half an MP (the half is the agent's choice). MP are counted in halves;
   with half an MP left only a road move fits (or Space). The HUD shows half pips and "MP 2.5".
+- December 12, 2026: "next, we need enemy tanks. also, we need limited fuel and limited ammunition, and
+  there needs to be pick ups for more fuel and more ammo." Built the same day; the numbers and the enemy
+  rules are the agent's (see below).
 
 ## Provisional choices (the agent's, December 12, 2026; confirm with the user)
 
@@ -54,6 +57,17 @@ Working name, chosen by the agent.
   it. The tree stands until the shell arrives, then a burst.
 - The turn ends when the MP run out, or early (see above). A turn of
   the hull is a quarter. Already pointing the turret where asked, and the map's edge, cost nothing.
+- Supplies: 30 fuel (a cell driven or a hull quarter turn burns 1; the turret and gun need none; out of
+  fuel, the tank can still aim and fire), 10 shells (1 a shot), 5 armour (1 lost a hit). Pick-ups: 8 fuel
+  cans (cyan, +12) and 8 ammo crates (magenta, +4 shells) on open grass or road, picked up by driving
+  onto them; one the tank is full of stays where it is. Supplies turn red in the HUD when low.
+- Enemies: 6 tanks (red hulls, orange guns) on grass or road, at least 12 cells from the start and 5
+  apart. They act after the player's turn, with the same 3 MP and costs (road halves too). One within 12
+  cells wakes: in line with the tank and within 8, it points its gun and fires (once a turn at most); else
+  it moves to line up, then to come within range, turning its hull when it must. Its shells fell trees in
+  the way. Enemies have no fuel or shell limits. Tanks block each other.
+- Shells stop at the first tree (felled) or tank: an enemy hit is destroyed; the player hit loses 1
+  armour. All enemies destroyed: VICTORY; armour gone: DESTROYED; Space or N for a new map.
 - Four directions for the turret, as the grid.
 - Look: Poips!' camera angle (from the south, pitched 74 degrees), floor grid, dark green palette,
   m5x7 text, 320 by 200. Flat grass tiles; water sunk below them in blue with drifting ripples;

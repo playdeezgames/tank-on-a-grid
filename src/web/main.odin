@@ -51,6 +51,8 @@ LEAF_FILL :: 0x0f3a1f
 LEAF_LINE :: 0x3fa866
 WOOD_FILL :: 0x1a140a
 WOOD_LINE :: 0x9a7438
+RED :: 0xff5a4a // enemy hulls
+ORANGE :: 0xff9a3a // enemy turrets
 ROAD_FILL :: 0x2b2a1e
 ROAD_EDGE :: 0x6a6040
 ROAD_MARK :: 0xb8a66a
@@ -154,6 +156,21 @@ qa_advance :: proc "c" (secs: f32) {
 	for t: f32 = 0; t < secs; t += 1.0 / 60 {tick(1.0 / 60)}
 	draw()
 	free_all(context.temp_allocator)
+}
+
+// QA: moves live enemy k to (dx, dz) cells from the tank, facing d, clearing that cell; returns whether.
+@(export)
+qa_place_enemy :: proc "c" (k, dx, dz, d: i32) -> bool {
+	context = ctx
+	g := &state
+	x, z := g.tank.x + int(dx), g.tank.z + int(dz)
+	if int(k) >= g.n_enemies || !game.on_board(x, z) {return false}
+	game.set(g, x, z, .Grass)
+	e := &g.enemies[k]
+	e.tank = {x = x, z = z, hull = int(d), turret = int(d)}
+	e.alive = true
+	game.snap_enemy(e)
+	return true
 }
 
 // QA: puts the tank on the road cell nearest it, facing along the road; returns the cell, -1 none.
@@ -428,7 +445,8 @@ draw_tree :: proc(i: int) {
 	}
 }
 
-// Trees and the tank, row by row from the far side, so nearer things paint over farther ones; then the shell.
+// Trees, pick-ups and tanks, row by row from the far side, so nearer things paint over farther ones; then
+// the shells and their bursts.
 draw_things :: proc() {
 	g := &state
 	x0, z0, x1, z1 := in_view()
@@ -436,20 +454,50 @@ draw_things :: proc() {
 	for z in z0 ..= z1 {
 		for x in x0 ..= x1 {
 			i := z * game.GRID_W + x
-			if g.cells[i] == .Tree || (g.shot_live && g.felled == i) {draw_tree(i)}
+			if g.cells[i] == .Tree || game.falling_tree(g, i) {draw_tree(i)}
+			if g.items[i] != .None {draw_item(i, g.items[i])}
 		}
-		if z == tank_row {draw_tank()}
+		for k in 0 ..< g.n_enemies {
+			e := &g.enemies[k]
+			if (e.alive || game.dying_enemy(g, k)) && int(e.pz + 0.5) == z {
+				draw_tank(e.px, e.pz, e.hull_deg, e.turret_deg, RED, ORANGE, HILITE)
+			}
+		}
+		if z == tank_row {draw_tank(g.px, g.pz, g.hull_deg, g.turret_deg, CYAN, MAGENTA, AMBER)}
 	}
-	d := g.shot_dir
-	dir := V3{f32(game.DX[d]), 0, f32(game.DZ[d])}
-	base := V3{g.shot_from.x + 0.5, 0.33 + TILE_H, g.shot_from.y + 0.5}
-	if g.shot_live {
-		p := base + dir * min(max(g.shot_t, 0.6), g.shot_len)
-		draw_world_box(p - 0.06, p + 0.06, AMBER, 1, HILITE)
-	} else if g.burst_t > 0 {
-		p := base + dir * g.shot_len
-		r := 0.15 + (0.35 - g.burst_t) * 1.4
-		draw_world_box({p.x - r, TILE_H, p.z - r}, {p.x + r, TILE_H + r, p.z + r}, AMBER, g.burst_t, AMBER)
+	for s in g.shots {
+		dir := V3{f32(game.DX[s.dir]), 0, f32(game.DZ[s.dir])}
+		base := V3{s.from.x + 0.5, 0.33 + TILE_H, s.from.y + 0.5}
+		if s.live && s.t >= 0 {
+			p := base + dir * min(max(s.t, 0.6), s.len)
+			draw_world_box(p - 0.06, p + 0.06, AMBER, 1, HILITE)
+		} else if !s.live && s.burst_t > 0 {
+			p := base + dir * s.len
+			grow: f32 = 2.2 if s.kill >= 0 || s.hit_you else 1.4
+			rgb: u32 = RED if s.hit_you else ORANGE if s.kill >= 0 else AMBER
+			r := 0.15 + (0.35 - s.burst_t) * grow
+			draw_world_box({p.x - r, TILE_H, p.z - r}, {p.x + r, TILE_H + r, p.z + r}, rgb, s.burst_t * 1.5, rgb)
+		}
+	}
+}
+
+// A fuel can (cyan, the hull's colour: fuel drives the hull) or an ammo crate (magenta, the gun's, with
+// three amber shell tips), bobbing a little.
+draw_item :: proc(i: int, item: game.Item) {
+	c := cell_centre(i)
+	bob := 0.03 * math.sin(anim * 3 + c.x + c.z)
+	y := TILE_H + 0.02 + bob
+	switch item {
+	case .None:
+	case .Fuel:
+		draw_world_box({c.x - 0.14, y, c.z - 0.09}, {c.x + 0.14, y + 0.34, c.z + 0.09}, CYAN, 0.3, CYAN)
+		draw_world_box({c.x + 0.04, y + 0.34, c.z - 0.04}, {c.x + 0.11, y + 0.41, c.z + 0.03}, CYAN, 0.8, CYAN)
+	case .Ammo:
+		draw_world_box({c.x - 0.24, y, c.z - 0.15}, {c.x + 0.24, y + 0.16, c.z + 0.15}, MAGENTA, 0.3, MAGENTA)
+		for k in -1 ..= 1 {
+			x := c.x + f32(k) * 0.13
+			draw_world_box({x - 0.04, y + 0.16, c.z - 0.04}, {x + 0.04, y + 0.27, c.z + 0.04}, AMBER, 0.8, AMBER)
+		}
 	}
 }
 
@@ -463,19 +511,17 @@ Part :: struct {
 
 // The tank: two treads and a hull turned to the way it drives; a turret block and its gun (Poips!' dead
 // end: a block with one arm) turned on their own. Parts paint far to near.
-draw_tank :: proc() {
-	g := &state
-	c := V3{g.px + 0.5, TILE_H, g.pz + 0.5}
+draw_tank :: proc(px, pz, hd, td: f32, hull_rgb, gun_rgb, lamp_rgb: u32) {
+	c := V3{px + 0.5, TILE_H, pz + 0.5}
 	y := c.y
-	hd, td := g.hull_deg, g.turret_deg
 	parts: [6]Part
 	parts[0] = {box = turned_box(c, y, y + 0.2, -0.38, -0.4, -0.24, 0.4, hd), fill = TILE_FILL, alpha = 1, line = TREAD}
 	parts[1] = {box = turned_box(c, y, y + 0.2, 0.24, -0.4, 0.38, 0.4, hd), fill = TILE_FILL, alpha = 1, line = TREAD}
-	parts[2] = {box = turned_box(c, y + 0.04, y + 0.24, -0.24, -0.34, 0.24, 0.34, hd), fill = CYAN, alpha = 0.35, line = CYAN}
+	parts[2] = {box = turned_box(c, y + 0.04, y + 0.24, -0.24, -0.34, 0.24, 0.34, hd), fill = hull_rgb, alpha = 0.35, line = hull_rgb}
 	// A lamp on the hull's front, so the way it faces reads at a glance.
-	parts[3] = {box = turned_box(c, y + 0.24, y + 0.28, -0.08, -0.34, 0.08, -0.26, hd), fill = AMBER, alpha = 0.9, line = AMBER}
-	parts[4] = {box = turned_box(c, y + 0.24, y + 0.42, -0.17, -0.17, 0.17, 0.17, td), fill = MAGENTA, alpha = 0.5, line = MAGENTA}
-	parts[5] = {box = turned_box(c, y + 0.29, y + 0.37, -0.06, -0.62, 0.06, -0.17, td), fill = MAGENTA, alpha = 0.85, line = MAGENTA}
+	parts[3] = {box = turned_box(c, y + 0.24, y + 0.28, -0.08, -0.34, 0.08, -0.26, hd), fill = lamp_rgb, alpha = 0.9, line = lamp_rgb}
+	parts[4] = {box = turned_box(c, y + 0.24, y + 0.42, -0.17, -0.17, 0.17, 0.17, td), fill = gun_rgb, alpha = 0.5, line = gun_rgb}
+	parts[5] = {box = turned_box(c, y + 0.29, y + 0.37, -0.06, -0.62, 0.06, -0.17, td), fill = gun_rgb, alpha = 0.85, line = gun_rgb}
 	for &p in parts {
 		m: V3
 		for q in p.box {m += q}
@@ -572,9 +618,15 @@ usable :: proc(cmd: game.Command) -> bool {
 	g := &state
 	t := g.tank
 	#partial switch cmd {
+	case .Fire:
+		return g.ammo > 0
+	case .Hull_Left, .Hull_Right:
+		return g.fuel > 0
 	case .Forward:
+		if g.fuel <= 0 {return false}
 		return game.on_board(t.x + game.DX[t.hull], t.z + game.DZ[t.hull])
 	case .Backward:
+		if g.fuel <= 0 {return false}
 		return game.on_board(t.x - game.DX[t.hull], t.z - game.DZ[t.hull])
 	case .Aim_North:
 		return t.turret != 0
@@ -598,7 +650,20 @@ draw :: proc() {
 		draw_title()
 	case .Play:
 		draw_hud()
+	case .Won, .Lost:
+		draw_hud()
+		draw_end()
 	}
+}
+
+draw_end :: proc() {
+	g := &state
+	won := g.phase == .Won
+	panel(60, 56, W - 60, 140)
+	draw_text(W / 2, 78, "VICTORY" if won else "DESTROYED", AMBER if won else RED, 2, true)
+	draw_text(W / 2, 96, "Every enemy tank is gone." if won else "Your armour is gone.", TEXT, 1, true)
+	draw_text(W / 2, 108, fmt.tprintf("Turns %d   Enemies destroyed %d of %d", g.turn, g.kills, g.n_enemies), DIM, 1, true)
+	draw_text(W / 2, 128, "Space or N: a new map", HILITE if int(anim * 2) % 2 == 0 else TEXT, 1, true)
 }
 
 panel :: proc(x0, y0, x1, y1: f32) {
@@ -631,8 +696,15 @@ draw_hud :: proc() {
 	mp := g.mp / game.HALVES
 	mp_text := fmt.tprintf("MP %d.5", mp) if g.mp % game.HALVES != 0 else fmt.tprintf("MP %d", mp)
 	draw_text(f32(54 + game.MP_PER_TURN * 8), 9, mp_text, AMBER, 1, false)
-	draw_text(W / 2, 9, fmt.tprintf("HULL %s", game.DIR_NAMES[g.tank.hull]), CYAN, 1, true)
-	draw_text(W - 4, 9, fmt.tprintf("TURRET %s", game.DIR_NAMES[g.tank.turret]), MAGENTA, 1, false)
+	// Supplies: red when low (a blink when out).
+	low :: proc(v, warn: int, rgb: u32) -> u32 {
+		if v == 0 {return RED if int(anim * 3) % 2 == 0 else BG}
+		return RED if v <= warn else rgb
+	}
+	draw_text(114, 9, fmt.tprintf("FUEL %d", g.fuel), low(g.fuel, 5, CYAN), 1, false)
+	draw_text(160, 9, fmt.tprintf("SHELLS %d", g.ammo), low(g.ammo, 2, MAGENTA), 1, false)
+	draw_text(216, 9, fmt.tprintf("ARMOR %d", g.armor), low(g.armor, 1, TEXT), 1, false)
+	draw_text(W - 4, 9, fmt.tprintf("FOES %d", game.enemies_left(g)), RED, 1, false)
 	draw_text(W / 2, STRIP_Y - 4, game.status(g), DIM, 1, true)
 	bw := f32(W) / f32(len(BUTTONS))
 	for b, i in BUTTONS {
@@ -697,14 +769,16 @@ draw_key_panels :: proc() {
 }
 
 draw_title :: proc() {
-	panel(26, 30, W - 26, 172)
-	draw_text(W / 2, 54, "TANK ON A GRID", AMBER, 2, true)
+	panel(22, 22, W - 22, 180)
+	draw_text(W / 2, 44, "TANK ON A GRID", AMBER, 2, true)
+	draw_text(W / 2, 58, fmt.tprintf("Destroy the %d enemy tanks.", game.ENEMY_COUNT), RED, 1, true)
 	draw_text(W / 2, 70, fmt.tprintf("%d MP a turn. Every action 1 MP; road moves 1/2.", game.MP_PER_TURN), TEXT, 1, true)
 	draw_text(W / 2, 84, "Up and Down drive  Left and Right turn the hull", DIM, 1, true)
 	draw_text(W / 2, 94, "Q and E turn the turret  IJKL point it", DIM, 1, true)
-	draw_text(W / 2, 104, "F fires: a shell knocks a tree down", DIM, 1, true)
-	draw_text(W / 2, 114, "Rivers stop the tank; cross at a bridge", DIM, 1, true)
-	draw_text(W / 2, 124, "Click to drive  right click aim  middle fire", DIM, 1, true)
-	draw_text(W / 2, 134, "Space ends the turn  N new map  H keys", DIM, 1, true)
-	draw_text(W / 2, 156, "Press Space or click to start", HILITE if int(anim * 2) % 2 == 0 else TEXT, 1, true)
+	draw_text(W / 2, 104, "F fires: shells fell trees and stop tanks", DIM, 1, true)
+	draw_text(W / 2, 114, "Driving burns fuel; cyan cans refill it", DIM, 1, true)
+	draw_text(W / 2, 124, "Magenta crates hold shells. Bridges cross rivers", DIM, 1, true)
+	draw_text(W / 2, 134, "Click drive  right click aim  middle fire", DIM, 1, true)
+	draw_text(W / 2, 144, "Space ends the turn  N new map  H keys", DIM, 1, true)
+	draw_text(W / 2, 166, "Press Space or click to start", HILITE if int(anim * 2) % 2 == 0 else TEXT, 1, true)
 }

@@ -135,6 +135,12 @@
     { wave: "triangle", notes: [[392, 0.05], [523, 0.08]], gain: 0.07 },             // Turn_Over (MP back)
     { noise: 0.18, filter: 3200, gain: 0.5 },                                        // Fire (the gun)
     { noise: 0.45, filter: 700, gain: 0.45 },                                        // Timber (a tree comes down)
+    { noise: 0.3, filter: 1200, gain: 0.6 },                                         // Hit (the tank takes a shell)
+    { noise: 0.6, filter: 500, gain: 0.7 },                                          // Boom (an enemy destroyed)
+    { wave: "triangle", notes: [[660, 0.05], [880, 0.05], [1320, 0.08]], gain: 0.08 }, // Pickup
+    { wave: "square", notes: [[90, 0.04], [0, 0.03], [90, 0.04]], gain: 0.05 },      // Empty (no fuel or shells)
+    { wave: "square", notes: [[523, 0.08], [659, 0.08], [784, 0.08], [1047, 0.25]], gain: 0.06 }, // Won
+    { wave: "square", notes: [[330, 0.12], [262, 0.12], [196, 0.3]], gain: 0.06 },   // Lost
   ];
   let audio = null;
   const unlock = () => {

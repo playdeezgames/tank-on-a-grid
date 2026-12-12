@@ -38,7 +38,26 @@ SHELL_SPEED :: 24.0 // cells a second, in the picture
 Phase :: enum u8 {
 	Title,
 	Play,
+	Won, // every enemy tank destroyed
+	Lost, // the tank's armour gone
 }
+
+// A pick-up lying on a cell, collected by driving onto it.
+Item :: enum u8 {
+	None,
+	Fuel,
+	Ammo,
+}
+
+// Supplies (the agent's numbers, December 12, 2026): fuel for driving and turning the hull, shells for
+// the gun, armour against enemy shells.
+FUEL_MAX :: 30
+FUEL_PICKUP :: 12
+AMMO_MAX :: 10
+AMMO_PICKUP :: 4
+ARMOR_MAX :: 5
+FUEL_PICKUPS :: 8 // on each map
+AMMO_PICKUPS :: 8
 
 // Order matches the page's command constants (web/index.html).
 Command :: enum u8 {
@@ -69,6 +88,12 @@ Sound :: enum u8 {
 	Turn_Over,
 	Fire,
 	Timber, // a tree comes down
+	Hit, // the tank takes a shell
+	Boom, // an enemy tank destroyed
+	Pickup,
+	Empty, // no fuel or no shells
+	Won,
+	Lost,
 }
 
 Tank :: struct {
@@ -96,15 +121,14 @@ Game :: struct {
 	px, pz:     f32,
 	hull_deg:   f32,
 	turret_deg: f32,
-	// The last shell: from the gun's cell to where it stopped, t its progress in cells. felled is the tree it
-	// knocked down (drawn standing until the shell gets there), -1 none; burst_t the flash after.
-	shot_from:  [2]f32,
-	shot_dir:   int,
-	shot_len:   f32,
-	shot_t:     f32,
-	shot_live:  bool,
-	felled:     int,
-	burst_t:    f32,
+	items:      [MAP_CELLS]Item,
+	fuel:       int,
+	ammo:       int,
+	armor:      int,
+	enemies:    [MAX_ENEMIES]Enemy,
+	n_enemies:  int,
+	kills:      int,
+	shots:      [MAX_SHOTS]Shot, // shells in flight in the picture, and their bursts
 	sounds:     [16]Sound,
 	n_sounds:   int,
 }
@@ -117,13 +141,17 @@ new_game :: proc(seed: u64) -> Game {
 	return g
 }
 
-// A fresh map, the tank on the land nearest its middle, hull and turret facing north, on turn 1 with full MP.
+// A fresh map, the tank on the land nearest its middle, hull and turret facing north, on turn 1 with full
+// MP, fuel, shells and armour; enemy tanks and pick-ups about the map.
 reset :: proc(g: ^Game) {
 	make_map(g)
 	g.tank = {x = GRID_W / 2, z = GRID_H / 2}
 	place_tank(g)
 	g.turn, g.mp = 1, MP_PER_TURN * HALVES
-	g.shot_live, g.felled, g.burst_t = false, -1, 0
+	g.fuel, g.ammo, g.armor, g.kills = FUEL_MAX, AMMO_MAX, ARMOR_MAX, 0
+	for &s in g.shots {s = {}}
+	place_enemies(g)
+	place_items(g)
 	g.new_armed = false
 	g.note, g.note_t = "", 0
 	snap(g)
@@ -554,6 +582,15 @@ press :: proc(g: ^Game, cmd: Command) {
 		sound(g, .Start)
 		return
 	}
+	if g.phase == .Won || g.phase == .Lost {
+		// Space, Enter or N: a new map.
+		if cmd == .End_Turn || cmd == .Start || cmd == .New {
+			reset(g)
+			g.phase = .Title
+			sound(g, .Step)
+		}
+		return
+	}
 	if cmd != .New {g.new_armed = false}
 	switch cmd {
 	case .Forward:
@@ -608,8 +645,10 @@ spend :: proc(g: ^Game, cost := COST) {
 	if g.mp <= 0 {end_turn(g)}
 }
 
-// The next turn, with full MP. Ending early throws away what was left.
+// The enemies' turn, then the next turn, with full MP. Ending early throws away what was left.
 end_turn :: proc(g: ^Game) {
+	enemies_act(g)
+	if g.phase != .Play {return}
 	g.turn += 1
 	g.mp = MP_PER_TURN * HALVES
 	sound(g, .Turn_Over)
@@ -619,6 +658,7 @@ end_turn :: proc(g: ^Game) {
 // bridge to road or bridge). The hull and turret keep their ways. The map's edge stops the tank, and a
 // stop costs nothing.
 drive :: proc(g: ^Game, backward: bool) {
+	if !has_fuel(g) {return}
 	d := (g.tank.hull + 2) % 4 if backward else g.tank.hull
 	x, z := g.tank.x + DX[d], g.tank.z + DZ[d]
 	if !on_board(x, z) {
@@ -636,17 +676,25 @@ drive :: proc(g: ^Game, backward: bool) {
 		say(g, "The river. Cross at a bridge.")
 		return
 	}
+	if enemy_at(g, x, z) >= 0 {
+		sound(g, .Bump)
+		say(g, "An enemy tank is in the way.")
+		return
+	}
 	cost := ROAD_COST if road_like(at(g, g.tank.x, g.tank.z)) && road_like(at(g, x, z)) else COST
 	if !afford(g, cost) {return}
 	g.tank.x, g.tank.z = x, z
+	g.fuel -= 1
 	sound(g, .Drive)
+	collect(g)
 	spend(g, cost)
 }
 
 // A quarter turn of the hull in place, for 1 MP. The turret turns with it, the same quarter, at no extra
 // cost (the user, December 12, 2026), so it keeps its aim relative to the hull.
 turn_hull :: proc(g: ^Game, clockwise: bool) {
-	if !afford(g, COST) {return}
+	if !has_fuel(g) || !afford(g, COST) {return}
+	g.fuel -= 1
 	turn := 1 if clockwise else 3
 	g.tank.hull = (g.tank.hull + turn) % 4
 	g.tank.turret = (g.tank.turret + turn) % 4
@@ -667,31 +715,51 @@ aim :: proc(g: ^Game, d: int) {
 	spend(g)
 }
 
-// One shell the way the turret points, for 1 MP. It flies up to SHOT_RANGE cells, over grass, water and
-// bridges, and knocks down the first tree it meets; the map's edge stops it.
+// One shell the way the turret points, for 1 MP and a shell from the magazine (see shoot).
 fire :: proc(g: ^Game) {
-	if !afford(g, COST) {return}
-	d := g.tank.turret
-	n := 0
-	g.felled = -1
-	x, z := g.tank.x, g.tank.z
-	for n < SHOT_RANGE {
-		x, z = x + DX[d], z + DZ[d]
-		if !on_board(x, z) {break}
-		n += 1
-		if at(g, x, z) == .Tree {
-			set(g, x, z, .Grass)
-			g.felled = z * GRID_W + x
-			break
-		}
+	if g.ammo <= 0 {
+		sound(g, .Empty)
+		say(g, "Out of shells. Find an ammo crate.")
+		return
 	}
-	g.shot_from = {f32(g.tank.x), f32(g.tank.z)}
-	g.shot_dir = d
-	g.shot_len = f32(n) if n > 0 else 0.4
-	g.shot_t = 0
-	g.shot_live = true
-	sound(g, .Fire)
-	spend(g)
+	if !afford(g, COST) {return}
+	g.ammo -= 1
+	shoot(g, g.tank.x, g.tank.z, g.tank.turret, -1, 0)
+	if g.phase == .Play {spend(g)}
+}
+
+// Is there fuel to drive or turn the hull? The turret and gun need none.
+has_fuel :: proc(g: ^Game) -> bool {
+	if g.fuel > 0 {return true}
+	sound(g, .Empty)
+	say(g, "Out of fuel. The gun still works.")
+	return false
+}
+
+// Picks up what lies on the tank's cell, unless the tank is already full of it.
+collect :: proc(g: ^Game) {
+	i := g.tank.z * GRID_W + g.tank.x
+	switch g.items[i] {
+	case .None:
+	case .Fuel:
+		if g.fuel >= FUEL_MAX {
+			say(g, "Fuel full: the can stays.")
+			return
+		}
+		g.fuel = min(FUEL_MAX, g.fuel + FUEL_PICKUP)
+		g.items[i] = .None
+		sound(g, .Pickup)
+		say(g, "Fuel!")
+	case .Ammo:
+		if g.ammo >= AMMO_MAX {
+			say(g, "Shells full: the crate stays.")
+			return
+		}
+		g.ammo = min(AMMO_MAX, g.ammo + AMMO_PICKUP)
+		g.items[i] = .None
+		sound(g, .Pickup)
+		say(g, "Shells!")
+	}
 }
 
 // The way from the tank to cell (x, z), along the longer axis; -1 for the tank's own cell.
@@ -751,20 +819,16 @@ update :: proc(g: ^Game, dt: f32) {
 	g.pz = approach(g.pz, f32(g.tank.z), DRIVE_SPEED * dt)
 	g.hull_deg = approach_angle(g.hull_deg, f32(g.tank.hull) * 90, TURN_SPEED * dt)
 	g.turret_deg = approach_angle(g.turret_deg, f32(g.tank.turret) * 90, TURN_SPEED * dt)
-	g.burst_t = max(0, g.burst_t - dt)
-	if g.shot_live {
-		g.shot_t += SHELL_SPEED * dt
-		if g.shot_t >= g.shot_len {
-			g.shot_live = false
-			g.burst_t = 0.35
-			if g.felled >= 0 {sound(g, .Timber)}
-		}
-	}
+	update_enemies(g, dt)
+	update_shots(g, dt)
 }
 
 // The bottom line.
 status :: proc(g: ^Game) -> string {
 	if g.note_t > 0 {return g.note}
 	if g.new_armed {return "Press N again to start over."}
+	if g.fuel == 0 {return "Out of fuel. The gun still works."}
+	if g.ammo == 0 {return "Out of shells. Find an ammo crate."}
+	if g.fuel <= 5 {return "Fuel low. Look for a cyan can."}
 	return "Every action costs 1 MP; road driving 1/2."
 }

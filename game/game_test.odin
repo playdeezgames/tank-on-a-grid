@@ -6,7 +6,11 @@ import "core:testing"
 // A game on open grass, the tank in the middle: the tests of driving and aiming.
 playing :: proc() -> Game {
 	g := new_game(1)
-	for i in 0 ..< MAP_CELLS {g.cells[i] = .Grass}
+	for i in 0 ..< MAP_CELLS {
+		g.cells[i] = .Grass
+		g.items[i] = .None
+	}
+	g.n_enemies = 0
 	g.tank = {x = MID_X, z = MID_Z}
 	snap(&g)
 	press(&g, .Start)
@@ -204,7 +208,7 @@ a_shell_fells_the_first_tree_over_water :: proc(t: ^testing.T) {
 	set(&g, MID_X + 3, MID_Z, .Tree)
 	set(&g, MID_X + 4, MID_Z, .Tree)
 	press(&g, .Fire) // north: open grass, nothing to hit
-	testing.expect_value(t, g.felled, -1)
+	testing.expect_value(t, g.shots[0].felled, -1)
 	testing.expect_value(t, mp_left(&g), f32(MP_PER_TURN - 1))
 	press(&g, .Aim_East)
 	press(&g, .Fire)
@@ -215,9 +219,9 @@ a_shell_fells_the_first_tree_over_water :: proc(t: ^testing.T) {
 	press(&g, .Fire)
 	testing.expect_value(t, at(&g, MID_X + 4, MID_Z), Terrain.Grass)
 	// The picture: the shell flies, then the tree comes down.
-	testing.expect(t, g.shot_live, "a shell in flight")
+	testing.expect(t, falling_tree(&g, MID_Z * GRID_W + MID_X + 4), "a shell in flight")
 	for _ in 0 ..< 30 {update(&g, 1.0 / 60)}
-	testing.expect(t, !g.shot_live, "the shell has landed")
+	testing.expect(t, !falling_tree(&g, MID_Z * GRID_W + MID_X + 4), "the shell has landed")
 }
 
 @(test)
