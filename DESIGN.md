@@ -36,6 +36,7 @@ Working name, chosen by the agent.
   there needs to be pick ups for more fuel and more ammo." Built the same day; the numbers and the enemy
   rules are the agent's (see below).
 - December 12, 2026: enemies have limited fuel and shells too ("Yes, limit them").
+- December 12, 2026: enemies collect pick-ups too ("Yes, let them").
 
 ## Provisional choices (the agent's, December 12, 2026; confirm with the user)
 
@@ -66,9 +67,11 @@ Working name, chosen by the agent.
   apart. They act after the player's turn, with the same 3 MP and costs (road halves too). One within 12
   cells wakes: in line with the tank and within 8, it points its gun and fires (once a turn at most); else
   it moves to line up, then to come within range, turning its hull when it must. Its shells fell trees in
-  the way. Each enemy starts with the player's 30 fuel and 10 shells and gets no more (enemies leave
-  pick-ups alone, the agent's choice): out of fuel it sits, and can still aim and fire; out of shells it
-  still closes in. Tanks block each other.
+  the way. Each enemy starts with the player's 30 fuel and 10 shells and burns them as the player does.
+  It picks up a can or crate it drives onto (unless full of it); with 8 fuel or less, or 2 shells or less,
+  it drives the shortest way to the nearest pick-up it needs within 16 cells, awake or not (fuel first).
+  Out of fuel it sits, and can still aim and fire; out of shells with no crate in reach it still closes in.
+  Tanks block each other.
 - Shells stop at the first tree (felled) or tank: an enemy hit is destroyed; the player hit loses 1
   armour. All enemies destroyed: VICTORY; armour gone: DESTROYED; Space or N for a new map.
 - Four directions for the turret, as the grid.

@@ -191,3 +191,40 @@ enemies_burn_fuel_and_stop_without_it :: proc(t: ^testing.T) {
 	press(&g, .End_Turn)
 	testing.expect_value(t, g.enemies[c].tank, Tank{x = MID_X - 3, z = MID_Z + 2, hull = 0, turret = 0})
 }
+
+@(test)
+enemies_short_of_supplies_go_for_pickups :: proc(t: ^testing.T) {
+	g := playing()
+	// Far from the tank (asleep), out of shells, a crate three cells east: it drives there and takes it.
+	x, z := 2, 2
+	i := add_enemy(&g, x, z, 1)
+	g.enemies[i].ammo = 0
+	g.items[z * GRID_W + x + 3] = .Ammo
+	press(&g, .End_Turn)
+	testing.expect_value(t, g.enemies[i].tank.x, x + 3)
+	testing.expect_value(t, g.enemies[i].ammo, AMMO_PICKUP)
+	testing.expect_value(t, g.items[z * GRID_W + x + 3], Item.None)
+	// Low on fuel, a can round a corner: it turns and goes.
+	j := add_enemy(&g, GRID_W - 3, 2, 0)
+	g.enemies[j].fuel = ENEMY_LOW_FUEL
+	g.items[3 * GRID_W + GRID_W - 3] = .Fuel // one south: behind it, so it backs onto it
+	press(&g, .End_Turn)
+	testing.expect_value(t, g.enemies[j].fuel, min(FUEL_MAX, ENEMY_LOW_FUEL - 1 + FUEL_PICKUP))
+}
+
+@(test)
+well_supplied_enemies_leave_pickups_unless_they_pass_over :: proc(t: ^testing.T) {
+	g := playing()
+	i := add_enemy(&g, 2, 2, 1)
+	g.items[2 * GRID_W + 3] = .Fuel // right ahead, but it is full and asleep: it stays put
+	press(&g, .End_Turn)
+	testing.expect_value(t, g.enemies[i].tank.x, 2)
+	testing.expect_value(t, g.items[2 * GRID_W + 3], Item.Fuel)
+	// Awake and closing in over a crate with shells to spare: it picks it up on the way.
+	k := add_enemy(&g, MID_X + 3, MID_Z - 2, 0)
+	g.enemies[k].ammo = 5
+	g.items[(MID_Z - 1) * GRID_W + MID_X + 3] = .Ammo
+	press(&g, .End_Turn)
+	testing.expect_value(t, g.items[(MID_Z - 1) * GRID_W + MID_X + 3], Item.None)
+	testing.expect(t, g.enemies[k].ammo >= 5 + AMMO_PICKUP - 1, "picked up on the way")
+}

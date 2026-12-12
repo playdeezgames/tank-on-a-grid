@@ -179,13 +179,108 @@ spot_score :: proc(g: ^Game, x, z: int) -> int {
 	return lined * 100 + reach * 10 + along
 }
 
-// The enemies' turn: each enemy near enough wakes and spends its MP, as the player's are spent (1 a hull
-// quarter turn, which turns its turret too; 1 a cell, half along a road; 1 to point the turret; 1 a shot).
-// In line with the player and in range, it points its gun and fires; otherwise it moves to a better spot
-// (lining up first), turning its hull when it must. An enemy fires once a turn at most (the agent's rule, so
-// a lined-up enemy is not three hits a turn). Enemies start with the player's fuel and shells and have no
-// way to get more (they leave pick-ups alone): out of fuel, an enemy sits and can still aim and fire; out
-// of shells, it still closes in, and is only in the way.
+SEEK_RANGE :: 16 // cells of driving: how far an enemy short of supplies will go for a pick-up
+ENEMY_LOW_FUEL :: 8
+ENEMY_LOW_AMMO :: 2
+
+// What an enemy is short of, if anything: fuel first (without it, it cannot reach anything), then shells.
+enemy_need :: proc(e: ^Enemy) -> Item {
+	if e.fuel <= ENEMY_LOW_FUEL {return .Fuel}
+	if e.ammo <= ENEMY_LOW_AMMO {return .Ammo}
+	return .None
+}
+
+// The first step (a way, 0 to 3) on the shortest drive from enemy e to the nearest pick-up of kind want,
+// at most SEEK_RANGE cells away; -1 when there is none.
+step_to_item :: proc(g: ^Game, e: ^Enemy, want: Item) -> int {
+	first: [MAP_CELLS]i8 // the first step taken to reach each cell, -1 not reached
+	dist: [MAP_CELLS]i16
+	queue: [MAP_CELLS]i32
+	for k in 0 ..< MAP_CELLS {first[k] = -1}
+	start := e.tank.z * GRID_W + e.tank.x
+	dist[start] = 0
+	first[start] = 4 // the start itself
+	queue[0] = i32(start)
+	head, tail := 0, 1
+	for head < tail {
+		i := int(queue[head])
+		head += 1
+		if i != start && g.items[i] == want {return int(first[i])}
+		if int(dist[i]) >= SEEK_RANGE {continue}
+		for d in 0 ..< 4 {
+			x, z := i % GRID_W + DX[d], i / GRID_W + DZ[d]
+			j := z * GRID_W + x
+			if !open_cell(g, x, z) || first[j] >= 0 {continue}
+			first[j] = i8(d) if i == start else first[i]
+			dist[j] = dist[i] + 1
+			queue[tail] = i32(j)
+			tail += 1
+		}
+	}
+	return -1
+}
+
+// The best open neighbour for closing on the player (lining up first), if it beats staying put; -1 none.
+step_to_player :: proc(g: ^Game, e: ^Enemy) -> int {
+	best, best_score := -1, spot_score(g, e.tank.x, e.tank.z) * 2
+	for d in 0 ..< 4 {
+		x, z := e.tank.x + DX[d], e.tank.z + DZ[d]
+		if !open_cell(g, x, z) {continue}
+		score := spot_score(g, x, z) * 2
+		if d != e.tank.hull && d != (e.tank.hull + 2) % 4 {score += 1} // a turn first: a little worse
+		if score < best_score {best, best_score = d, score}
+	}
+	return best
+}
+
+// Drives enemy e a cell the way d (forward or back) or, when d is to a side, turns its hull (and turret) a
+// quarter toward it, paying MP and fuel; false when its MP do not stretch to it.
+enemy_move :: proc(g: ^Game, e: ^Enemy, d: int, mp: ^int) -> bool {
+	if d == e.tank.hull || d == (e.tank.hull + 2) % 4 {
+		x, z := e.tank.x + DX[d], e.tank.z + DZ[d]
+		cost := ROAD_COST if road_like(at(g, e.tank.x, e.tank.z)) && road_like(at(g, x, z)) else COST
+		if mp^ < cost {return false}
+		mp^ -= cost
+		e.fuel -= 1
+		e.tank.x, e.tank.z = x, z
+		enemy_collect(g, e)
+		return true
+	}
+	if mp^ < COST {return false}
+	mp^ -= COST
+	e.fuel -= 1
+	turn := (d - e.tank.hull + 4) % 4
+	e.tank.hull = (e.tank.hull + turn) % 4
+	e.tank.turret = (e.tank.turret + turn) % 4
+	return true
+}
+
+// An enemy picks up what lies where it stops, on the player's rule: unless already full of it.
+enemy_collect :: proc(g: ^Game, e: ^Enemy) {
+	i := e.tank.z * GRID_W + e.tank.x
+	switch g.items[i] {
+	case .None:
+	case .Fuel:
+		if e.fuel < FUEL_MAX {
+			e.fuel = min(FUEL_MAX, e.fuel + FUEL_PICKUP)
+			g.items[i] = .None
+		}
+	case .Ammo:
+		if e.ammo < AMMO_MAX {
+			e.ammo = min(AMMO_MAX, e.ammo + AMMO_PICKUP)
+			g.items[i] = .None
+		}
+	}
+}
+
+// The enemies' turn: each enemy spends its MP as the player's are spent (1 a hull quarter turn, which
+// turns its turret too; 1 a cell, half along a road; 1 to point the turret; 1 a shot), burning fuel and
+// shells as the player does. Awake (within WAKE_RANGE) and in line with the player within range, it points
+// its gun and fires, once a turn at most (the agent's rule, so a lined-up enemy is not three hits a turn).
+// Otherwise, short of fuel or shells (the user, December 12, 2026: enemies collect pick-ups too), it drives
+// for the nearest pick-up it needs, awake or not; else, awake, it moves to line up with the player and
+// come within range. Out of fuel it sits, and can still aim and fire; out of shells and with no crate in
+// reach, it still closes in.
 enemies_act :: proc(g: ^Game) {
 	shots := 0
 	for i in 0 ..< g.n_enemies {
@@ -196,8 +291,8 @@ enemies_act :: proc(g: ^Game) {
 		for _ in 0 ..< 12 {
 			if g.phase != .Play || mp <= 0 {break}
 			dx, dz := g.tank.x - e.tank.x, g.tank.z - e.tank.z
-			if abs(dx) + abs(dz) > WAKE_RANGE {break}
-			if d := line_way(e.tank.x, e.tank.z, g.tank.x, g.tank.z); d >= 0 && e.ammo > 0 && abs(dx) + abs(dz) <= SHOT_RANGE && !friend_in_way(g, i, d) {
+			awake := abs(dx) + abs(dz) <= WAKE_RANGE
+			if d := line_way(e.tank.x, e.tank.z, g.tank.x, g.tank.z); awake && d >= 0 && e.ammo > 0 && abs(dx) + abs(dz) <= SHOT_RANGE && !friend_in_way(g, i, d) {
 				if mp < COST || fired {break}
 				mp -= COST
 				if e.tank.turret != d {
@@ -211,31 +306,10 @@ enemies_act :: proc(g: ^Game) {
 				continue
 			}
 			if e.fuel <= 0 {break}
-			// The best open neighbour, if it beats staying put.
-			best, best_score := -1, spot_score(g, e.tank.x, e.tank.z) * 2
-			for d in 0 ..< 4 {
-				x, z := e.tank.x + DX[d], e.tank.z + DZ[d]
-				if !open_cell(g, x, z) {continue}
-				score := spot_score(g, x, z) * 2
-				if d != e.tank.hull && d != (e.tank.hull + 2) % 4 {score += 1} // a turn first: a little worse
-				if score < best_score {best, best_score = d, score}
-			}
-			if best < 0 {break}
-			if best == e.tank.hull || best == (e.tank.hull + 2) % 4 {
-				x, z := e.tank.x + DX[best], e.tank.z + DZ[best]
-				cost := ROAD_COST if road_like(at(g, e.tank.x, e.tank.z)) && road_like(at(g, x, z)) else COST
-				if mp < cost {break}
-				mp -= cost
-				e.fuel -= 1
-				e.tank.x, e.tank.z = x, z
-			} else {
-				if mp < COST {break}
-				mp -= COST
-				e.fuel -= 1
-				turn := (best - e.tank.hull + 4) % 4
-				e.tank.hull = (e.tank.hull + turn) % 4
-				e.tank.turret = (e.tank.turret + turn) % 4
-			}
+			way := -1
+			if want := enemy_need(e); want != .None {way = step_to_item(g, e, want)}
+			if way < 0 && awake {way = step_to_player(g, e)}
+			if way < 0 || !enemy_move(g, e, way, &mp) {break}
 		}
 	}
 	if g.phase == .Lost {sound(g, .Lost)}
