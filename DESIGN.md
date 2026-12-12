@@ -16,12 +16,17 @@ Working name, chosen by the agent.
   each cost 1 MP; pointing the turret any way (even a half turn) costs 1 MP.
 - December 12, 2026: 3 MP a turn ("Keep 3").
 - December 12, 2026: "unspent MPs do not carry over. there needs to be a way to discard unused MP." Ending
-  the turn early discards them: Space or Enter, the strip's "Space end turn" button, or A on a gamepad.
+  the turn early discards them: Space or Enter, the strip's "Space" key, or A on a gamepad.
+- December 12, 2026: "lets take this off of a board, and onto a larger map." A 32 by 32 map; the camera
+  follows the tank.
+- December 12, 2026: "there should be better on-screen indicators of what keys do what." Keycaps on
+  screen for every control (see below).
 
 ## Provisional choices (the agent's, December 12, 2026; confirm with the user)
 
-- An 8 by 6 board (Poips!' small size; at 12 by 9 the tank was too small to read). The tank starts in the
-  middle, hull and turret north. No walls, enemies, firing or goal yet.
+- A 32 by 32 map. The tank starts in the middle, hull and turret north. No walls, enemies, firing or goal
+  yet. The camera stands back as far as it did for the 8 by 6 board and glides after the tank; only the
+  cells around the tank are drawn. The map sits on a slab over the far floor grid.
 - The turn ends when the MP run out, or early (see above). A turn of
   the hull is a quarter. Already pointing the turret where asked, and the board's edge, cost nothing.
 - Four directions for the turret, as the grid.
@@ -31,7 +36,12 @@ Working name, chosen by the agent.
 - Controls: Up and Down (or W and S) drive forward and back, Left and Right (A and D) turn the hull, Q and E
   turn the turret a quarter, I J K L point it north, west, south, east, Space or Enter ends the turn, N
   starts over (twice once moved). Left click (or tap): a tile ahead drives forward, behind backs up, to a
-  side turns the hull toward it; right click points the turret at it. Strip: Q, E, Space end turn, N.
-  Gamepad: d-pad or left stick drive and turn the hull, LB / RB turn the turret, the right stick points
-  it, A ends the turn, Back or Start new. The HUD shows the turn and the MP left as pips.
+  side turns the hull toward it; right click points the turret at it. Gamepad: d-pad or left stick drive
+  and turn the hull, LB / RB turn the turret, the right stick points it, A ends the turn, Back or Start new.
+- On-screen keys: a HULL panel (top left, W over A S D, cyan) and a TURRET panel (top right, Q I E over
+  J K L, magenta), each with a line on what the keys do; a bottom strip with Space "end turn, lose MP" and
+  N "start over". Every keycap can be clicked or tapped, lights up when its command is used (by any
+  input), brightens under the pointer, and dims when it would do nothing (W or S at the map's edge). The
+  I J K L key for the way the gun points is filled in. The HUD shows the turn, the MP left as pips, and the
+  hull's and turret's ways.
 - Effect sounds only; nothing is saved.

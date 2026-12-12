@@ -1,10 +1,10 @@
-// Rules and state for Tank on a Grid: a tank on a grid spending movement points (MP) each turn to drive,
+// Rules and state for Tank on a Grid: a tank on a map (GRID_W by GRID_H cells) spending movement points (MP) each turn to drive,
 // turn its hull and aim its turret, the turret apart from the hull. No JS here; the browser layer in
 // src/web draws it in wireframe 3D (Poips!' look) and routes input.
 package game
 
-GRID_W :: 8
-GRID_H :: 6
+GRID_W :: 32
+GRID_H :: 32
 
 // MP the tank has each turn. Every action costs 1 MP (the user, December 12, 2026): a quarter turn of the
 // hull, a cell forward, a cell back, or pointing the turret any way at all.
@@ -178,13 +178,13 @@ end_turn :: proc(g: ^Game) {
 }
 
 // One cell forward (the way the hull faces) or back, for 1 MP. The hull and turret keep their ways. The
-// board's edge stops the tank, and a stop costs nothing.
+// map's edge stops the tank, and a stop costs nothing.
 drive :: proc(g: ^Game, backward: bool) {
 	d := (g.tank.hull + 2) % 4 if backward else g.tank.hull
 	x, z := g.tank.x + DX[d], g.tank.z + DZ[d]
 	if !on_board(x, z) {
 		sound(g, .Bump)
-		say(g, "The edge of the board.")
+		say(g, "The edge of the map.")
 		return
 	}
 	g.tank.x, g.tank.z = x, z
@@ -274,5 +274,5 @@ update :: proc(g: ^Game, dt: f32) {
 status :: proc(g: ^Game) -> string {
 	if g.note_t > 0 {return g.note}
 	if g.new_armed {return "Press N again to start over."}
-	return "Each move costs 1 MP. Space ends the turn."
+	return "Every move costs 1 MP. Arrows drive too."
 }

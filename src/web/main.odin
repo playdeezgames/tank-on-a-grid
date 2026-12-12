@@ -59,6 +59,15 @@ focal: f32
 pitch_cos, pitch_sin: f32
 anim: f32
 hover_cell := -1
+hover_cap := -1
+flash_cmd: game.Command
+flash_t: f32 // seconds the key just used stays lit on screen
+
+// Every command goes through here, so its keycap on screen lights up.
+send :: proc(cmd: game.Command) {
+	if state.phase == .Play {flash_cmd, flash_t = cmd, 0.25}
+	game.press(&state, cmd)
+}
 
 main :: proc() {
 	ctx = context
@@ -71,7 +80,7 @@ main :: proc() {
 press :: proc "c" (cmd: i32) {
 	context = ctx
 	if cmd < 0 || cmd > i32(max(game.Command)) {return}
-	game.press(&state, game.Command(cmd))
+	send(game.Command(cmd))
 }
 
 // A click or tap at logical pixel (x, y): the left button (or a tap) on a tile ahead drives forward, behind
@@ -86,7 +95,11 @@ click :: proc "c" (x, y: f32, button: i32) {
 	}
 	if y >= STRIP_Y {
 		b := int(x / (W / f32(len(BUTTONS))))
-		if b >= 0 && b < len(BUTTONS) {game.press(&state, BUTTONS[b].cmd)}
+		if b >= 0 && b < len(BUTTONS) {send(BUTTONS[b].cmd)}
+		return
+	}
+	if k := cap_at(x, y); k >= 0 {
+		send(CAPS[k].cmd)
 		return
 	}
 	if i := cell_at(x, y); i >= 0 {game.click(&state, i % game.GRID_W, i / game.GRID_W, button == 2)}
@@ -97,7 +110,8 @@ click :: proc "c" (x, y: f32, button: i32) {
 hover :: proc "c" (x, y: f32) {
 	context = ctx
 	hover_cell = -1
-	if state.phase == .Play && y < STRIP_Y - 12 {hover_cell = cell_at(x, y)}
+	hover_cap = cap_at(x, y) if state.phase == .Play else -1
+	if state.phase == .Play && y < STRIP_Y - 12 && hover_cap < 0 {hover_cell = cell_at(x, y)}
 }
 
 // QA: advance the game by secs in 60 Hz frames and draw, for a browser that is not running frames.
@@ -111,6 +125,7 @@ qa_advance :: proc "c" (secs: f32) {
 
 tick :: proc(dt: f32) {
 	anim += dt
+	flash_t = max(0, flash_t - dt)
 	game.update(&state, dt)
 	for s in game.take_sounds(&state) {play_sound(i32(s))}
 }
@@ -126,14 +141,21 @@ step :: proc(dt: f64, c: runtime.Context) -> bool {
 
 // --- Camera and projection -------------------------------------------------------------------
 
-// A fixed camera south of the board, looking north and steeply down at its middle, standing back far
-// enough for the board to fit between the HUD strips.
+// The camera follows the tank over the map: south of it, looking north and steeply down, standing back
+// as far as the 8 by 6 board did (VIEW_W by VIEW_H cells fit between the HUD strips). It tracks the
+// tank's picture, so it glides as the tank drives.
+VIEW_W :: 8
+VIEW_H :: 6
+// The cells drawn and picked around the tank: enough to fill the screen.
+SEE_X :: 8
+SEE_NORTH :: 6
+SEE_SOUTH :: 5
+
 make_cam :: proc() -> Cam {
 	f := V3{0, 0, -1}
 	r := V3{1, 0, 0}
-	bw, bh := f32(game.GRID_W), f32(game.GRID_H)
-	dist := max(bw * focal / 290, bh * pitch_sin * focal / 150) + 1.2
-	target := V3{bw / 2, 0, bh / 2 + 0.25}
+	dist := max(VIEW_W * focal / 290, VIEW_H * pitch_sin * focal / 150) + 1.2
+	target := V3{state.px + 0.5, 0, state.pz + 0.5 + 0.25}
 	pos := target - f * (dist * pitch_cos) + V3{0, dist * pitch_sin, 0}
 	return {pos, f, r}
 }
@@ -248,20 +270,29 @@ top_quad :: proc(i: int, inset: f32 = 0) -> [4]V3 {
 	return {{c.x - hw, y, c.z - hw}, {c.x + hw, y, c.z - hw}, {c.x + hw, y, c.z + hw}, {c.x - hw, y, c.z + hw}}
 }
 
-draw_table :: proc() {
+// The cells around the tank worth drawing or picking, clamped to the map.
+in_view :: proc() -> (x0, z0, x1, z1: int) {
+	tx, tz := int(state.px + 0.5), int(state.pz + 0.5)
+	return max(0, tx - SEE_X), max(0, tz - SEE_NORTH), min(game.GRID_W - 1, tx + SEE_X), min(game.GRID_H - 1, tz + SEE_SOUTH)
+}
+
+draw_map :: proc() {
 	bw, bh := f32(game.GRID_W), f32(game.GRID_H)
-	// A floor grid far below, then the table top.
-	for k in -10 ..= 26 {
+	// A floor grid far below, around the camera, then the map's slab.
+	cx, cz := int(cam.pos.x), int(state.pz)
+	for k in cx - 18 ..= cx + 18 {
 		x := f32(k)
-		draw_world_line({x, -2.5, -8}, {x, -2.5, 20}, FLOOR_LINE)
+		draw_world_line({x, -2.5, f32(cz - 14)}, {x, -2.5, f32(cz + 10)}, FLOOR_LINE)
 	}
-	for k in -8 ..= 20 {
+	for k in cz - 14 ..= cz + 10 {
 		z := f32(k)
-		draw_world_line({-10, -2.5, z}, {26, -2.5, z}, FLOOR_LINE)
+		draw_world_line({f32(cx - 18), -2.5, z}, {f32(cx + 18), -2.5, z}, FLOOR_LINE)
 	}
 	draw_world_box({-0.5, -0.25, -0.5}, {bw + 0.5, 0, bh + 0.5}, BG, 1, FURNITURE)
 	// The tiles are flat, so any order paints right.
-	for i in 0 ..< game.GRID_W * game.GRID_H {
+	x0, z0, x1, z1 := in_view()
+	for z in z0 ..= z1 do for x in x0 ..= x1 {
+		i := z * game.GRID_W + x
 		c := cell_centre(i)
 		draw_world_box({c.x - TILE_W / 2, 0, c.z - TILE_W / 2}, {c.x + TILE_W / 2, TILE_H, c.z + TILE_W / 2}, TILE_FILL, 1, TILE_LINE)
 	}
@@ -314,7 +345,9 @@ draw_tank :: proc() {
 // The tile whose face is under (x, y); -1 for none.
 cell_at :: proc(x, y: f32) -> int {
 	cam = make_cam()
-	for i in 0 ..< game.GRID_W * game.GRID_H {
+	x0, z0, x1, z1 := in_view()
+	for cz in z0 ..= z1 do for cx in x0 ..= x1 {
+		i := cz * game.GRID_W + cx
 		q := top_quad(i, -0.04) // the gap between tiles counts too
 		px: [4][2]f32
 		ok := true
@@ -347,12 +380,64 @@ Button :: struct {
 	label: string,
 	cmd:   game.Command,
 }
-BUTTONS := [4]Button{{"Q turret", .Turret_Left}, {"E turret", .Turret_Right}, {"Space end turn", .End_Turn}, {"N new", .New}}
+BUTTONS := [2]Button{{"Space", .End_Turn}, {"N", .New}}
+BUTTON_TEXT := [2]string{"end turn, lose MP", "start over"}
+
+// On-screen keys: every control, where its key sits on the keyboard, in two panels over the map (the
+// hull's on the left, the turret's on the right). Each can be clicked or tapped too.
+Cap :: struct {
+	label:   string,
+	x, y, w: f32,
+	cmd:     game.Command,
+}
+CAP :: 12 // a keycap's height (and a letter key's width)
+PANEL_Y :: 16
+CAPS := [?]Cap {
+	{"W", 28, 30, CAP, .Forward},
+	{"A", 15, 43, CAP, .Hull_Left},
+	{"S", 28, 43, CAP, .Backward},
+	{"D", 41, 43, CAP, .Hull_Right},
+	{"Q", 263, 30, CAP, .Turret_Left},
+	{"I", 280, 30, CAP, .Aim_North},
+	{"E", 297, 30, CAP, .Turret_Right},
+	{"J", 267, 43, CAP, .Aim_West},
+	{"K", 280, 43, CAP, .Aim_South},
+	{"L", 293, 43, CAP, .Aim_East},
+}
+
+cap_at :: proc(x, y: f32) -> int {
+	for c, k in CAPS {
+		if x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + CAP {return k}
+	}
+	return -1
+}
+
+// Would this command do anything now? (Driving off the map or aiming where the gun already points is free
+// and does nothing, so its key is drawn dim.)
+usable :: proc(cmd: game.Command) -> bool {
+	g := &state
+	t := g.tank
+	#partial switch cmd {
+	case .Forward:
+		return game.on_board(t.x + game.DX[t.hull], t.z + game.DZ[t.hull])
+	case .Backward:
+		return game.on_board(t.x - game.DX[t.hull], t.z - game.DZ[t.hull])
+	case .Aim_North:
+		return t.turret != 0
+	case .Aim_East:
+		return t.turret != 1
+	case .Aim_South:
+		return t.turret != 2
+	case .Aim_West:
+		return t.turret != 3
+	}
+	return true
+}
 
 draw :: proc() {
 	clear_screen(BG)
 	cam = make_cam()
-	draw_table()
+	draw_map()
 	draw_tank()
 	switch state.phase {
 	case .Title:
@@ -391,10 +476,56 @@ draw_hud :: proc() {
 	bw := f32(W) / f32(len(BUTTONS))
 	for b, i in BUTTONS {
 		x := bw * f32(i)
-		pts := [8]f32{x + 2, STRIP_Y, x + bw - 2, STRIP_Y, x + bw - 2, H - 2, x + 2, H - 2}
+		pts := [8]f32{x + 2, STRIP_Y, x + bw - 2, STRIP_Y, x + bw - 2, H - 1, x + 2, H - 1}
 		poly(&pts[0], 4, BG, 1, FLOOR_LINE, false)
-		draw_text(x + bw / 2, H - 4, b.label, DIM, 1, true)
+		kw: f32 = 30 if len(b.label) > 1 else CAP
+		keycap(x + 6, STRIP_Y + 1, kw, b.label, b.cmd, AMBER)
+		draw_text(x + 12 + kw, H - 4, BUTTON_TEXT[i], DIM, 1, false)
 	}
+	draw_key_panels()
+}
+
+// One key: a box with its letter. Lit for a moment when used, brighter under the pointer, dim when it
+// would do nothing now.
+keycap :: proc(x, y, w: f32, label: string, cmd: game.Command, rgb: u32, hovered := false, on := false) {
+	lit := flash_t > 0 && flash_cmd == cmd
+	edge, ink := rgb, rgb
+	if !usable(cmd) && !on {edge, ink = FLOOR_LINE, FLOOR_LINE}
+	fill_alpha: f32 = 0
+	if on {fill_alpha = 0.35}
+	if hovered {fill_alpha, edge = 0.2, HILITE}
+	if lit {fill_alpha, edge, ink = 0.8, HILITE, BG}
+	pts := [8]f32{x, y, x + w, y, x + w, y + CAP - 1, x, y + CAP - 1}
+	poly(&pts[0], 4, rgb, fill_alpha, edge, false)
+	draw_text(x + w / 2, y + 9, label, ink, 1, true)
+}
+
+draw_key_panels :: proc() {
+	g := &state
+	panel(3, PANEL_Y, 67, 82)
+	draw_text(35, PANEL_Y + 9, "HULL", CYAN, 1, true)
+	panel(253, PANEL_Y, 317, 82)
+	draw_text(285, PANEL_Y + 9, "TURRET", MAGENTA, 1, true)
+	for c, k in CAPS {
+		rgb: u32 = CYAN if k < 4 else MAGENTA
+		// The pointing key for the way the gun points now is filled in, so the keys show the aim.
+		on := false
+		#partial switch c.cmd {
+		case .Aim_North:
+			on = g.tank.turret == 0
+		case .Aim_East:
+			on = g.tank.turret == 1
+		case .Aim_South:
+			on = g.tank.turret == 2
+		case .Aim_West:
+			on = g.tank.turret == 3
+		}
+		keycap(c.x, c.y, c.w, c.label, c.cmd, rgb, hover_cap == k, on)
+	}
+	draw_text(35, 65, "W S drive", DIM, 1, true)
+	draw_text(35, 74, "A D turn", DIM, 1, true)
+	draw_text(285, 65, "Q E turn", DIM, 1, true)
+	draw_text(285, 74, "IJKL point", DIM, 1, true)
 }
 
 draw_title :: proc() {
