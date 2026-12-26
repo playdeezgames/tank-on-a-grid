@@ -29,7 +29,7 @@ command, `click(x, y, button)` clicks at a logical pixel (button 2 aims).
 
 ## Rules (from the vault's `Home.md`, `/home/yermom/git/bok-of-splorr/splorr`)
 
-- Local only so far: no GitHub repo, no Pages, no itch.io page. Creating the repo, making it public, Pages,
-  and every push or ship need the user's word ("push" is `git push`; "ship" is itch.io).
-- GitHub Pages is the default for Odin/wasm games once the repo exists (`tools/pages.sh` builds `docs/`).
+- Public repo `playdeezgames/tank-on-a-grid`; GitHub Pages serves `docs/` on `main` at
+  https://playdeezgames.github.io/tank-on-a-grid/ (since December 26, 2026). `tools/pages.sh` builds `docs/`.
+- No itch.io page yet. Every push or ship needs the user's word ("push" is `git push`; "ship" is itch.io).
 - Vault note: `Games/Tank on a Grid.md`.
