@@ -32,7 +32,7 @@ Terrain :: enum u8 {
 }
 
 MAP_CELLS :: GRID_W * GRID_H
-SHOT_RANGE :: 8 // cells a shell flies before it lands
+SHOT_RANGE :: 5 // cells a shell flies before it lands; the camera shows this far every way
 SHELL_SPEED :: 24.0 // cells a second, in the picture
 
 Phase :: enum u8 {

@@ -1,6 +1,6 @@
 # Tank on a Grid
 
-Working name. Drive a tank one cell a turn on a grid; its turret turns on its own. Started December 12,
+Drive a tank one cell a turn on a grid; its turret turns on its own. Started December 12,
 2026 from Poips!' wireframe 3D look (after Pair the Tiles), seen nearly from above.
 
 Play it: https://playdeezgames.github.io/tank-on-a-grid/

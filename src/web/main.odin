@@ -216,20 +216,21 @@ step :: proc(dt: f64, c: runtime.Context) -> bool {
 // --- Camera and projection -------------------------------------------------------------------
 
 // The camera follows the tank over the map: south of it, looking north and steeply down, standing back
-// as far as the 8 by 6 board did (VIEW_W by VIEW_H cells fit between the HUD strips). It tracks the
+// until every cell a shell can reach (game.SHOT_RANGE, up, down and sideways) shows between the HUD strips,
+// so nothing fires from off screen; change the two together. It tracks the
 // tank's picture, so it glides as the tank drives.
 VIEW_W :: 8
-VIEW_H :: 6
+VIEW_H :: 9.5
 // The cells drawn and picked around the tank: enough to fill the screen.
-SEE_X :: 8
-SEE_NORTH :: 6
-SEE_SOUTH :: 5
+SEE_X :: 13
+SEE_NORTH :: 8
+SEE_SOUTH :: 7
 
 make_cam :: proc() -> Cam {
 	f := V3{0, 0, -1}
 	r := V3{1, 0, 0}
 	dist := max(VIEW_W * focal / 290, VIEW_H * pitch_sin * focal / 150) + 1.2
-	target := V3{state.px + 0.5, 0, state.pz + 0.5 + 0.25}
+	target := V3{state.px + 0.5, 0, state.pz + 0.5 + 0.7}
 	pos := target - f * (dist * pitch_cos) + V3{0, dist * pitch_sin, 0}
 	return {pos, f, r}
 }
@@ -661,7 +662,7 @@ draw_end :: proc() {
 	won := g.phase == .Won
 	panel(60, 56, W - 60, 140)
 	draw_text(W / 2, 78, "VICTORY" if won else "DESTROYED", AMBER if won else RED, 2, true)
-	draw_text(W / 2, 96, "Every enemy tank is gone." if won else "Your armour is gone.", TEXT, 1, true)
+	draw_text(W / 2, 96, "Every enemy tank is gone." if won else "Your armor is gone.", TEXT, 1, true)
 	draw_text(W / 2, 108, fmt.tprintf("Turns %d   Enemies destroyed %d of %d", g.turn, g.kills, g.n_enemies), DIM, 1, true)
 	draw_text(W / 2, 128, "Space or N: a new map", HILITE if int(anim * 2) % 2 == 0 else TEXT, 1, true)
 }

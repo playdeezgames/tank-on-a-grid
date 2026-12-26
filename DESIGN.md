@@ -1,6 +1,6 @@
 # Tank on a Grid: design record
 
-Working name, chosen by the agent.
+The name began as the agent's working name; the user kept it on December 26, 2026.
 
 ## The user's decisions
 
@@ -37,14 +37,19 @@ Working name, chosen by the agent.
   rules are the agent's (see below).
 - December 12, 2026: enemies have limited fuel and shells too ("Yes, limit them").
 - December 12, 2026: enemies collect pick-ups too ("Yes, let them").
+- December 26, 2026: the name is Tank on a Grid.
+- December 26, 2026: shells reach 5 cells, not 8, for everyone, so anything that can shoot the tank is on
+  screen. The old view showed only 3 cells down and not quite 4 up, so the camera also stands further back
+  (the agent's change); 5 cells up, down and to each side now show, key panels open or not.
+- December 26, 2026, after playing with the above: "Good as is". The camera and the numbers below stand.
 
-## Provisional choices (the agent's, December 12, 2026; confirm with the user)
+## The agent's choices (December 12, 2026; accepted by the user's "Good as is", December 26, 2026)
 
 - A 32 by 32 map, new each game (and with N): two rivers, one wandering north to south and one west to
   east, each with a bridge every 6 to 9 cells, and any pocket of land a bend cuts off joined by a bridge;
   then 7 to 10 woods (random-walk clumps) and scattered trees (4 in 100). The tank starts on the land
-  nearest the middle, in a clearing (no trees in the 3 by 3 around it). The camera stands back as far as it
-  did for the 8 by 6 board and glides after the tank; only the cells around the tank are drawn.
+  nearest the middle, in a clearing (no trees in the 3 by 3 around it). The camera stands back far
+  enough to show 5 cells every way (December 26, 2026) and glides after the tank; only the cells around the tank are drawn.
 - Bridges: each knows its span (east to west over a river running north to south). Where the second
   river runs by a bridge of the first, the bridge goes on over up to 3 cells of water to land, or is taken
   away; a pocket of land cut off by a bend gets a straight bridge (at most 6 cells) to the main land, or
@@ -54,7 +59,7 @@ Working name, chosen by the agent.
   road gets on and off a bridge only the way it spans. An end the network leaves hanging runs straight on
   to the map's edge. Roads clear the trees they cross.
 - Trees and water stop the tank (free, with a note); bridges and roads carry it.
-- Firing (F, 1 MP like every action): a shell flies the way the turret points, up to 8 cells, over grass,
+- Firing (F, 1 MP like every action): a shell flies the way the turret points, up to 5 cells, over grass,
   water and bridges, and knocks down the first tree it meets (the cell becomes grass). The map's edge stops
   it. The tree stands until the shell arrives, then a burst.
 - The turn ends when the MP run out, or early (see above). A turn of
@@ -65,7 +70,7 @@ Working name, chosen by the agent.
   onto them; one the tank is full of stays where it is. Supplies turn red in the HUD when low.
 - Enemies: 6 tanks (red hulls, orange guns) on grass or road, at least 12 cells from the start and 5
   apart. They act after the player's turn, with the same 3 MP and costs (road halves too). One within 12
-  cells wakes: in line with the tank and within 8, it points its gun and fires (once a turn at most); else
+  cells wakes: in line with the tank and within 5, it points its gun and fires (once a turn at most); else
   it moves to line up, then to come within range, turning its hull when it must. Its shells fell trees in
   the way. Each enemy starts with the player's 30 fuel and 10 shells and burns them as the player does.
   It picks up a can or crate it drives onto (unless full of it); with 8 fuel or less, or 2 shells or less,
