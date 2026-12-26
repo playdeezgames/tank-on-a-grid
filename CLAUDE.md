@@ -32,7 +32,8 @@ command, `click(x, y, button)` clicks at a logical pixel (button 2 aims).
 
 - Public repo `playdeezgames/tank-on-a-grid`; GitHub Pages serves `docs/` on `main` at
   https://playdeezgames.github.io/tank-on-a-grid/ (since December 26, 2026). `tools/pages.sh` builds `docs/`.
-- itch.io: no page yet; first release booked for January 4, 2027 (Coxswain 72). `tools/ship.sh` and the
+- itch.io: https://thegrumpygamedev.itch.io/tank-on-a-grid, a Draft since December 26, 2026 (edit id 5765199, no
+  build uploaded); first release booked for January 4, 2027 (Coxswain 72). `tools/ship.sh` and the
   `shippit.sh` wrapper push only with `--push`, on the user's "ship", after `ship_today` in Coxswain. The copy
   in `ITCH_DESCRIPTION.md`, the cover and `devlog/20270104/` were approved by the user December 26, 2026.
 - Every push or ship needs the user's word ("push" is `git push`; "ship" is itch.io).
